@@ -253,7 +253,9 @@ private:
  * with the pose it was taken at. A scan whose match lies at least
  * `keyframe_distance` or `keyframe_angle` from the keyframe becomes the
  * keyframe. Both at zero, every scan becomes the keyframe, so each is
- * matched against the scan before it.
+ * matched against the scan before it. With `start_from_previous_motion`, a
+ * match starts where the scan would lie had it repeated the motion between
+ * the two scans before it.
  */
 class Matcher
 {
