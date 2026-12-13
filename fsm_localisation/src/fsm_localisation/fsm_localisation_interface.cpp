@@ -942,8 +942,11 @@ void Interface::scanCallback(sensor_msgs::msg::LaserScan::ConstSharedPtr scan)
   const double interval = (stamp - previous_stamp_).seconds();
   previous_stamp_ = stamp;
 
-  RCLCPP_INFO(get_logger(), "FSM executed in %.1f ms",
-    1000.0 * result->execution_time);
+  RCLCPP_INFO(get_logger(),
+    "FSM executed in %.1f ms, rotation criterion %.6f, "
+    "translation criterion %.6f m",
+    1000.0 * result->execution_time, result->rotation_criterion,
+    result->translation_criterion);
 
   if (result->execution_time > interval)
   {

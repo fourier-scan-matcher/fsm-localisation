@@ -100,6 +100,15 @@ struct MatchResult
 
   double execution_time{0.0};
   unsigned int num_recoveries{0};
+
+  /** @brief The rotation stage's correlation peak on the last iteration. */
+  double rotation_criterion{0.0};
+
+  /**
+   * @brief The mean absolute range difference left by the translation stage
+   * on the last iteration, in metres.
+   */
+  double translation_criterion{0.0};
 };
 
 /**

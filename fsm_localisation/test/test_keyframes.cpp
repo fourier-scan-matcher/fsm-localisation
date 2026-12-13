@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <expected>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -258,4 +259,51 @@ TEST(Keyframes, StartingFromThePreviousMotionFollowsAFarKeyframe)
 
   EXPECT_NEAR(last.x, expected.x, kPositionTolerance);
   EXPECT_NEAR(last.y, expected.y, kPositionTolerance);
+}
+
+/**
+ * @brief A scan matched against an identical keyframe reports a translation
+ * criterion of zero, the mean absolute range difference of the two scans.
+ * The keyframe is turned into points and cast again, so the zero holds to
+ * rounding: 1.4e-15 m was measured.
+ */
+TEST(Keyframes, AnIdenticalScanReportsATranslationCriterionOfZero)
+{
+  const auto scans = readScans("pure_translation_scans.csv");
+
+  fsm_localisation::Matcher matcher(keyframeParameters(1.0, 1.0));
+  static_cast<void>(matcher.process(scans.at(0)));
+  const auto result = matcher.process(scans.at(0));
+
+  ASSERT_TRUE(result.has_value());
+  EXPECT_NEAR(result->translation_criterion, 0.0, kExact);
+}
+
+/**
+ * @brief A match that stalls against a far keyframe reports a larger
+ * translation criterion than a match that follows the sensor. The fixture
+ * and the stall are those of the far keyframe test above.
+ */
+TEST(Keyframes, AStalledMatchReportsALargerTranslationCriterion)
+{
+  const auto scans = readScans("pure_translation_scans.csv");
+
+  fsm_localisation::Matcher predicted(predictedParameters(1.0, 1.0));
+  fsm_localisation::Matcher stalled(keyframeParameters(1.0, 1.0));
+
+  std::expected<fsm_localisation::MatchResult, fsm_localisation::MatchError>
+    followed_result = std::unexpected(
+      fsm_localisation::MatchError::no_reference_yet);
+  std::expected<fsm_localisation::MatchResult, fsm_localisation::MatchError>
+    stalled_result = followed_result;
+  for (const auto& scan : scans)
+  {
+    followed_result = predicted.process(scan);
+    stalled_result = stalled.process(scan);
+  }
+
+  ASSERT_TRUE(followed_result.has_value());
+  ASSERT_TRUE(stalled_result.has_value());
+  EXPECT_GT(stalled_result->translation_criterion,
+    followed_result->translation_criterion);
 }

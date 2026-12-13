@@ -292,7 +292,9 @@ Matcher::process(std::span<const double> ranges)
     matched_against_previous ? match.pose : poseOf(last_increment_),
     accumulatedPose(),
     match.op.exec_time,
-    match.op.num_recoveries};
+    match.op.num_recoveries,
+    match.op.rc,
+    match.op.tc};
 }
 
 void Matcher::setInitialPose(const Pose& pose)
