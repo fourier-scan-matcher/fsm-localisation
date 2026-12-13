@@ -258,7 +258,11 @@ Matcher::process(std::span<const double> ranges)
   const std::vector<std::pair<double, double>> reference_points =
     FSM::Utils::scan2points(reference_scan_, origin);
 
-  const FSM::MatchOutput match = FSM::Match::fmt(scan, origin,
+  const Pose start = parameters_.start_from_previous_motion
+    ? poseOf(keyframe_.inverse() * accumulated_ * last_increment_)
+    : origin;
+
+  const FSM::MatchOutput match = FSM::Match::fmt(scan, start,
     reference_points, FSM::DFTUtils::forwardPlan(match_size_),
     FSM::DFTUtils::inversePlan(match_size_), input_parameters);
 
@@ -267,6 +271,7 @@ Matcher::process(std::span<const double> ranges)
 
   accumulated_ = FSM::Utils::computeTransform(match.pose, keyframe_);
   trajectory_.push_back(accumulatedPose());
+  last_increment_ = previous.inverse() * accumulated_;
 
   keyframe_is_previous_ =
     std::hypot(match.pose.x, match.pose.y) >= parameters_.keyframe_distance
@@ -279,8 +284,7 @@ Matcher::process(std::span<const double> ranges)
   }
 
   return MatchResult{
-    matched_against_previous
-      ? match.pose : poseOf(previous.inverse() * accumulated_),
+    matched_against_previous ? match.pose : poseOf(last_increment_),
     accumulatedPose(),
     match.op.exec_time,
     match.op.num_recoveries};

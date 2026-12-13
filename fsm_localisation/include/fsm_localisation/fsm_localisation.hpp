@@ -78,6 +78,12 @@ struct Parameters
    */
   double keyframe_angle{0.0};
 
+  /**
+   * @brief Odometry only. Start each match from the motion between the two
+   * scans before it, rather than from the keyframe's own pose.
+   */
+  bool start_from_previous_motion{false};
+
   int occupancy_threshold{65};
 
   std::string map_scan_method{"ray_marching"};
@@ -306,6 +312,9 @@ private:
 
   /** @brief Whether the keyframe is the scan before the next one. */
   bool keyframe_is_previous_{true};
+
+  /** @brief The motion from the scan before the last one to the last one. */
+  Eigen::Matrix3d last_increment_{Eigen::Matrix3d::Identity()};
   unsigned int scans_seen_{0};
 };
 

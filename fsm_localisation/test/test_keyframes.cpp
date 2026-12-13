@@ -20,8 +20,10 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -34,6 +36,8 @@ const double kExact = 1e-12;
 const unsigned int kSeed = 20261213U;
 
 const double kStepDistance = 0.05;
+
+const double kPositionTolerance = 0.01;
 
 std::string fixture(const std::string& name)
 {
@@ -65,6 +69,37 @@ fsm_localisation::Parameters keyframeParameters(const double distance,
   parameters.keyframe_distance = distance;
   parameters.keyframe_angle = angle;
   return parameters;
+}
+
+fsm_localisation::Parameters predictedParameters(const double distance,
+  const double angle)
+{
+  fsm_localisation::Parameters parameters =
+    keyframeParameters(distance, angle);
+  parameters.start_from_previous_motion = true;
+  return parameters;
+}
+
+std::vector<fsm_localisation::Pose> readTruth(const std::string& name)
+{
+  std::ifstream file(fixture(name));
+  EXPECT_TRUE(file.good()) << "cannot open " << fixture(name);
+
+  std::string line;
+  std::getline(file, line);
+
+  std::vector<fsm_localisation::Pose> truth;
+  while (std::getline(file, line))
+  {
+    std::replace(line.begin(), line.end(), ',', ' ');
+    std::istringstream fields(line);
+    double index = 0.0;
+    double stamp = 0.0;
+    fsm_localisation::Pose pose;
+    fields >> index >> stamp >> pose.x >> pose.y >> pose.t;
+    truth.push_back(pose);
+  }
+  return truth;
 }
 
 fsm_localisation::Pose fedThrough(fsm_localisation::Matcher& matcher,
@@ -181,4 +216,46 @@ TEST(Keyframes, NegativeThresholdsAreRefused)
   const std::string angle =
     fsm_localisation::validate(keyframeParameters(0.0, -0.1));
   EXPECT_NE(angle.find("keyframe_angle"), std::string::npos) << angle;
+}
+
+/**
+ * @brief With no motion before it, the first match starts from the keyframe's
+ * pose, so starting from the previous motion changes nothing.
+ */
+TEST(Keyframes, TheFirstMatchStartsFromRest)
+{
+  const auto scans = readScans("pure_translation_scans.csv");
+
+  fsm_localisation::Matcher predicted(predictedParameters(1.0, 1.0));
+  fsm_localisation::Matcher unpredicted(keyframeParameters(1.0, 1.0));
+
+  expectSamePose(fedThrough(predicted, scans, {0, 1}),
+    fedThrough(unpredicted, scans, {0, 1}));
+}
+
+/**
+ * @brief A match started from the previous motion follows a sensor that has
+ * moved further from the keyframe than a match started at rest can reach.
+ * The keyframe is never renewed, so the last scan lies 95 cm from it. The
+ * tolerance is measured: started at rest, the matcher stalled from 30 cm on
+ * and ended 94 cm short, and started from the previous motion it ended
+ * under 1 mm from the truth.
+ */
+TEST(Keyframes, StartingFromThePreviousMotionFollowsAFarKeyframe)
+{
+  const auto scans = readScans("pure_translation_scans.csv");
+  const auto truth = readTruth("pure_translation_truth.csv");
+  ASSERT_EQ(scans.size(), truth.size());
+
+  std::vector<std::size_t> every(scans.size());
+  for (std::size_t s = 0; s < every.size(); s++)
+    every[s] = s;
+
+  fsm_localisation::Matcher predicted(predictedParameters(1.0, 1.0));
+  const fsm_localisation::Pose last = fedThrough(predicted, scans, every);
+  const fsm_localisation::Pose expected =
+    relative(truth.front(), truth.back());
+
+  EXPECT_NEAR(last.x, expected.x, kPositionTolerance);
+  EXPECT_NEAR(last.y, expected.y, kPositionTolerance);
 }
