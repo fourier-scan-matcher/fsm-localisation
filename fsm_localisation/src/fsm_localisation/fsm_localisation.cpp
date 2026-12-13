@@ -215,6 +215,11 @@ Matcher::Matcher(const Parameters& parameters)
 : parameters_(parameters),
   match_size_(parameters.size_scan)
 {
+  if (match_size_ > 0)
+  {
+    FSM::DFTUtils::forwardPlan(match_size_);
+    FSM::DFTUtils::inversePlan(match_size_);
+  }
 }
 
 Pose Matcher::accumulatedPose() const

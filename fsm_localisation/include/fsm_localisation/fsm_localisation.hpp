@@ -260,6 +260,11 @@ private:
 class Matcher
 {
 public:
+  /**
+   * @brief Make a matcher. With a nonzero `size_scan`, the transform plans
+   * for that size are made here, so that the first match does not wait for
+   * them.
+   */
   explicit Matcher(const Parameters& parameters);
 
   Matcher(const Matcher&) = delete;
