@@ -66,6 +66,18 @@ struct Parameters
 
   bool recover_on_failed_sift{false};
 
+  /**
+   * @brief Odometry only. How far, in metres, a scan may lie from the
+   * keyframe before it becomes the keyframe. Zero makes every scan one.
+   */
+  double keyframe_distance{0.0};
+
+  /**
+   * @brief Odometry only. How far, in radians, a scan may turn from the
+   * keyframe before it becomes the keyframe. Zero makes every scan one.
+   */
+  double keyframe_angle{0.0};
+
   int occupancy_threshold{65};
 
   std::string map_scan_method{"ray_marching"};
@@ -229,8 +241,13 @@ private:
 /**
  * @brief Lidar odometry by correspondenceless scan matching.
  * Holds the odometry state that is not a ROS concept: the cached transform
- * plans, the previous scan, the accumulating pose, and the trajectory. Feed it
- * scans and it yields the displacement between each pair.
+ * plans, the keyframe, the accumulating pose, and the trajectory. Feed it
+ * scans and it yields the displacement between each scan and the one before.
+ * @details Each scan is matched against the keyframe, a scan kept together
+ * with the pose it was taken at. A scan whose match lies at least
+ * `keyframe_distance` or `keyframe_angle` from the keyframe becomes the
+ * keyframe. Both at zero, every scan becomes the keyframe, so each is
+ * matched against the scan before it.
  */
 class Matcher
 {
@@ -243,20 +260,23 @@ public:
   Matcher& operator=(Matcher&&) = delete;
 
   /**
-   * @brief Match a scan against the one before it.
+   * @brief Match a scan against the keyframe.
    * The first scan after construction or after a reset is kept as the
-   * reference and yields no result.
+   * keyframe and yields no result.
    */
   std::expected<MatchResult, MatchError> process(std::span<const double> ranges);
 
   /**
    * @brief Forget the trajectory and return the accumulated pose to the origin.
-   * The reference scan is kept, so the next scan still produces an increment.
+   * The keyframe is kept where it lies relative to the last scan, so the next
+   * scan still produces an increment.
    */
   void clearTrajectory();
 
   /**
    * @brief Place the accumulated pose at an arbitrary starting point.
+   * The keyframe moves with it, keeping where it lies relative to the last
+   * scan.
    */
   void setInitialPose(const Pose& pose);
 
@@ -280,6 +300,12 @@ private:
   std::vector<double> reference_scan_;
   std::vector<Pose> trajectory_;
   Eigen::Matrix3d accumulated_{Eigen::Matrix3d::Identity()};
+
+  /** @brief The pose the keyframe was taken at. */
+  Eigen::Matrix3d keyframe_{Eigen::Matrix3d::Identity()};
+
+  /** @brief Whether the keyframe is the scan before the next one. */
+  bool keyframe_is_previous_{true};
   unsigned int scans_seen_{0};
 };
 

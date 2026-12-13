@@ -59,6 +59,17 @@ bool isFinite(const double value)
   return ((bits >> 52) & 0x7FFU) != 0x7FFU;
 }
 
+/**
+ * @brief The planar pose a homogeneous transform carries.
+ */
+Pose poseOf(const Eigen::Matrix3d& transform)
+{
+  return Pose{
+    transform(0, 2),
+    transform(1, 2),
+    std::atan2(transform(1, 0), transform(0, 0))};
+}
+
 std::optional<std::vector<double>> reduceScan(
   const std::span<const double> ranges,
   std::size_t& match_size,
@@ -124,6 +135,15 @@ std::string validate(const Parameters& parameters)
   if (parameters.max_magnification_size < parameters.min_magnification_size)
     return "max_magnification_size must not be smaller than "
       "min_magnification_size";
+
+  if (!isFinite(parameters.keyframe_distance)
+    || parameters.keyframe_distance < 0.0)
+    return "keyframe_distance must be a finite number and not negative, got "
+      + std::to_string(parameters.keyframe_distance);
+
+  if (!isFinite(parameters.keyframe_angle) || parameters.keyframe_angle < 0.0)
+    return "keyframe_angle must be a finite number and not negative, got "
+      + std::to_string(parameters.keyframe_angle);
 
   if (parameters.ray_search != "angular" && parameters.ray_search != "windowed")
     return "ray_search must be \"angular\" or \"windowed\", got \""
@@ -199,15 +219,13 @@ Matcher::Matcher(const Parameters& parameters)
 
 Pose Matcher::accumulatedPose() const
 {
-  return Pose{
-    accumulated_(0, 2),
-    accumulated_(1, 2),
-    std::atan2(accumulated_(1, 0), accumulated_(0, 0))};
+  return poseOf(accumulated_);
 }
 
 void Matcher::clearTrajectory()
 {
   trajectory_.clear();
+  keyframe_ = accumulated_.inverse() * keyframe_;
   accumulated_ = Eigen::Matrix3d::Identity();
 }
 
@@ -244,13 +262,25 @@ Matcher::process(std::span<const double> ranges)
     reference_points, FSM::DFTUtils::forwardPlan(match_size_),
     FSM::DFTUtils::inversePlan(match_size_), input_parameters);
 
-  accumulated_ = FSM::Utils::computeTransform(match.pose, accumulated_);
+  const Eigen::Matrix3d previous = accumulated_;
+  const bool matched_against_previous = keyframe_is_previous_;
+
+  accumulated_ = FSM::Utils::computeTransform(match.pose, keyframe_);
   trajectory_.push_back(accumulatedPose());
 
-  reference_scan_ = std::move(scan);
+  keyframe_is_previous_ =
+    std::hypot(match.pose.x, match.pose.y) >= parameters_.keyframe_distance
+    || std::fabs(match.pose.t) >= parameters_.keyframe_angle;
+
+  if (keyframe_is_previous_)
+  {
+    reference_scan_ = std::move(scan);
+    keyframe_ = accumulated_;
+  }
 
   return MatchResult{
-    match.pose,
+    matched_against_previous
+      ? match.pose : poseOf(previous.inverse() * accumulated_),
     accumulatedPose(),
     match.op.exec_time,
     match.op.num_recoveries};
@@ -258,8 +288,10 @@ Matcher::process(std::span<const double> ranges)
 
 void Matcher::setInitialPose(const Pose& pose)
 {
+  const Eigen::Matrix3d keyframe_from_last = accumulated_.inverse() * keyframe_;
   accumulated_ =
     FSM::Utils::computeTransform(pose, Eigen::Matrix3d::Identity());
+  keyframe_ = accumulated_ * keyframe_from_last;
 }
 
 }

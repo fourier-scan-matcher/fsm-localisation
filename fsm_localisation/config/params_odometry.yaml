@@ -131,6 +131,26 @@
     recover_on_failed_sift: false
 
     # --------------------------------------------------------------------------
+    # Keyframes
+    # --------------------------------------------------------------------------
+    # Each scan is matched against the keyframe, a scan kept with the pose it
+    # was taken at, rather than always against the scan before it. A scan
+    # whose match lies at least keyframe_distance metres or keyframe_angle
+    # radians from the keyframe becomes the keyframe. Every scan is still
+    # matched and still yields a pose and an increment.
+    #
+    # A sensor that moves little between two scans gives the matcher a motion
+    # too small to measure in full, and the shortfall adds up scan after scan.
+    # Matching against an older scan gives it a longer motion to measure, and
+    # a standing sensor keeps one keyframe rather than adding up small false
+    # steps.
+    #
+    # Both at 0, every scan becomes the keyframe, which is how this odometry
+    # has always matched.
+    keyframe_distance: 0.0
+    keyframe_angle:    0.0
+
+    # --------------------------------------------------------------------------
     # Node behaviour
     # --------------------------------------------------------------------------
     # "reliable" mirrors what ROS 1 did. Sensor drivers commonly publish

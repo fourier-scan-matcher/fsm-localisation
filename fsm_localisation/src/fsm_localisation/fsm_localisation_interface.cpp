@@ -568,6 +568,8 @@ void Interface::declareParameters()
   declare_parameter("enforce_early_gearup", false);
   declare_parameter("enforce_translation_bound", false);
   declare_parameter("recover_on_failed_sift", false);
+  declare_parameter("keyframe_distance", 0.0);
+  declare_parameter("keyframe_angle", 0.0);
 
   declare_parameter("initial_pose_topic", name + "/initial_pose");
   declare_parameter("path_estimate_topic", name + "/path_estimate");
@@ -855,6 +857,13 @@ Parameters Interface::readParameters(const Mode mode)
     get_parameter("enforce_translation_bound").as_bool();
   parameters.recover_on_failed_sift =
     get_parameter("recover_on_failed_sift").as_bool();
+
+  if (mode == Mode::odometry)
+  {
+    parameters.keyframe_distance =
+      get_parameter("keyframe_distance").as_double();
+    parameters.keyframe_angle = get_parameter("keyframe_angle").as_double();
+  }
 
   if (mode == Mode::amelioration)
   {

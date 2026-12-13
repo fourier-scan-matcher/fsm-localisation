@@ -156,6 +156,9 @@ if(BUILD_TESTING)
   ament_add_gtest(test_fsm_localisation_invalid_ranges
     test/test_invalid_ranges.cpp)
 
+  ament_add_gtest(test_fsm_localisation_keyframes
+    test/test_keyframes.cpp)
+
   ament_add_gtest(test_fsm_localisation_liveness_guards
     test/test_liveness_guards.cpp
     TIMEOUT 10)
@@ -227,6 +230,7 @@ if(BUILD_TESTING)
                       test_fsm_localisation_core_golden
                       test_fsm_localisation_dft test_fsm_localisation_geometry
                       test_fsm_localisation_invalid_ranges
+                      test_fsm_localisation_keyframes
                       test_fsm_localisation_liveness_guards test_fsm_localisation_params
                       test_fsm_localisation_reference_handle
                       test_fsm_localisation_scan_handling
