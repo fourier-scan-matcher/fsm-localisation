@@ -235,7 +235,8 @@ void Matcher::clearTrajectory()
 }
 
 std::expected<MatchResult, MatchError>
-Matcher::process(std::span<const double> ranges)
+Matcher::process(std::span<const double> ranges,
+  const std::optional<Pose>& wheel_motion)
 {
   if (ranges.size() < parameters_.size_scan)
     return std::unexpected(MatchError::scan_too_short);
@@ -263,7 +264,14 @@ Matcher::process(std::span<const double> ranges)
   const std::vector<std::pair<double, double>> reference_points =
     FSM::Utils::scan2points(reference_scan_, origin);
 
-  const Pose start = parameters_.start_from_previous_motion
+  const bool from_wheel =
+    parameters_.start_from_wheel_odometry && wheel_motion.has_value();
+
+  const Pose start = from_wheel
+    ? poseOf(keyframe_.inverse() * accumulated_ *
+      FSM::Utils::computeTransform(*wheel_motion,
+        Eigen::Matrix3d::Identity()))
+    : parameters_.start_from_previous_motion
     ? poseOf(keyframe_.inverse() * accumulated_ * last_increment_)
     : origin;
 

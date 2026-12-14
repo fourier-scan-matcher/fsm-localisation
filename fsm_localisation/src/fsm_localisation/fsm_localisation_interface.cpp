@@ -571,6 +571,8 @@ void Interface::declareParameters()
   declare_parameter("keyframe_distance", 0.0);
   declare_parameter("keyframe_angle", 0.0);
   declare_parameter("start_from_previous_motion", false);
+  declare_parameter("start_from_wheel_odometry", false);
+  declare_parameter("odom_frame_id", "odom");
 
   declare_parameter("initial_pose_topic", name + "/initial_pose");
   declare_parameter("path_estimate_topic", name + "/path_estimate");
@@ -866,6 +868,8 @@ Parameters Interface::readParameters(const Mode mode)
     parameters.keyframe_angle = get_parameter("keyframe_angle").as_double();
     parameters.start_from_previous_motion =
       get_parameter("start_from_previous_motion").as_bool();
+    parameters.start_from_wheel_odometry =
+      get_parameter("start_from_wheel_odometry").as_bool();
   }
 
   if (mode == Mode::amelioration)
@@ -897,6 +901,22 @@ geometry_msgs::msg::Pose Interface::retypePose(const Pose& pose) const
   return message;
 }
 
+rclcpp::Duration Interface::readTransformTimeout()
+{
+  const double timeout = get_parameter("tf_lookup_timeout").as_double();
+
+  if (!isFinite(timeout) || timeout < 0.0)
+  {
+    const std::string problem =
+      "tf_lookup_timeout must be a finite number and must not be negative, "
+      "got " + std::to_string(timeout);
+    RCLCPP_FATAL(get_logger(), "Refusing to start: %s", problem.c_str());
+    throw std::invalid_argument(problem);
+  }
+
+  return rclcpp::Duration::from_seconds(timeout);
+}
+
 void Interface::scanCallback(sensor_msgs::msg::LaserScan::ConstSharedPtr scan)
 {
   if (mode_ == Mode::amelioration)
@@ -923,8 +943,30 @@ void Interface::scanCallback(sensor_msgs::msg::LaserScan::ConstSharedPtr scan)
 
   const std::vector<double> ranges(scan->ranges.begin(), scan->ranges.end());
 
+  std::optional<tf2::Transform> sensor_in_odom;
+  std::optional<Pose> wheel_motion;
+
+  if (parameters_.start_from_wheel_odometry)
+  {
+    sensor_in_odom = sensorInWheelOdometry(*scan);
+
+    if (sensor_in_odom.has_value() && previous_sensor_in_odom_.has_value())
+    {
+      const tf2::Transform motion =
+        previous_sensor_in_odom_->inverse() * *sensor_in_odom;
+      double roll = 0.0;
+      double pitch = 0.0;
+      double yaw = 0.0;
+      motion.getBasis().getRPY(roll, pitch, yaw);
+      wheel_motion = Pose{motion.getOrigin().x(), motion.getOrigin().y(), yaw};
+    }
+  }
+
   const std::expected<MatchResult, MatchError> result =
-    matcher_->process(ranges);
+    matcher_->process(ranges, wheel_motion);
+
+  if (result.has_value() || result.error() == MatchError::no_reference_yet)
+    previous_sensor_in_odom_ = sensor_in_odom;
 
   if (!result.has_value())
   {
@@ -969,6 +1011,34 @@ void Interface::scanCallback(sensor_msgs::msg::LaserScan::ConstSharedPtr scan)
   publishOdometry(*result, stamp, interval);
   publishPose(*result, stamp);
   publishPath(*result, stamp);
+}
+
+std::optional<tf2::Transform> Interface::sensorInWheelOdometry(
+  const sensor_msgs::msg::LaserScan& scan)
+{
+  geometry_msgs::msg::TransformStamped placement;
+
+  try
+  {
+    placement = transform_buffer_->lookupTransform(odom_frame_id_,
+      scan.header.frame_id, rclcpp::Time(scan.header.stamp),
+      transform_timeout_);
+  }
+  catch (const tf2::TransformException& exception)
+  {
+    RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), kSlowInterval,
+      "The sensor could not be placed in %s within %.3f s, so this match "
+      "does not start from the wheel odometry: %s", odom_frame_id_.c_str(),
+      transform_timeout_.seconds(), exception.what());
+    return std::nullopt;
+  }
+
+  const auto& translation = placement.transform.translation;
+  const auto& rotation = placement.transform.rotation;
+
+  return tf2::Transform(
+    tf2::Quaternion(rotation.x, rotation.y, rotation.z, rotation.w),
+    tf2::Vector3(translation.x, translation.y, translation.z));
 }
 
 void Interface::setInitialPose(
@@ -1042,18 +1112,7 @@ void Interface::setUpAmelioration(const Parameters& parameters)
   casting_method_ = *method;
   occupancy_threshold_ = parameters.occupancy_threshold;
 
-  const double timeout = get_parameter("tf_lookup_timeout").as_double();
-
-  if (!isFinite(timeout) || timeout < 0.0)
-  {
-    const std::string problem =
-      "tf_lookup_timeout must be a finite number and must not be negative, "
-      "got " + std::to_string(timeout);
-    RCLCPP_FATAL(get_logger(), "Refusing to start: %s", problem.c_str());
-    throw std::invalid_argument(problem);
-  }
-
-  transform_timeout_ = rclcpp::Duration::from_seconds(timeout);
+  transform_timeout_ = readTransformTimeout();
 
   const std::string map_topic = get_parameter("map_topic").as_string();
   const std::string estimate_topic =
@@ -1174,6 +1233,24 @@ void Interface::setUpOdometry(const Parameters& parameters)
     rclcpp::ServicesQoS(), service_group_);
 
   path_.header.frame_id = global_frame_id_;
+
+  if (parameters.start_from_wheel_odometry)
+  {
+    odom_frame_id_ = get_parameter("odom_frame_id").as_string();
+
+    if (odom_frame_id_.empty() || odom_frame_id_.front() == '/')
+    {
+      const std::string problem = "odom_frame_id must name a frame and must "
+        "not begin with a slash, got \"" + odom_frame_id_ + "\"";
+      RCLCPP_FATAL(get_logger(), "Refusing to start: %s", problem.c_str());
+      throw std::invalid_argument(problem);
+    }
+
+    transform_timeout_ = readTransformTimeout();
+    transform_buffer_ = std::make_unique<tf2_ros::Buffer>(get_clock());
+    transform_listener_ =
+      std::make_shared<tf2_ros::TransformListener>(*transform_buffer_, this);
+  }
 }
 
 void Interface::start(

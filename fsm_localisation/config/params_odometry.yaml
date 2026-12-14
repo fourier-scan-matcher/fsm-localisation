@@ -158,6 +158,18 @@
     # the keyframe's pose, which is how this odometry has always matched.
     start_from_previous_motion: false
 
+    # Each match starts where the wheel odometry's motion since the scan
+    # before puts the scan, in place of the previous motion. The sensor is
+    # placed in odom_frame_id at each scan's stamp through the transform tree,
+    # waiting at most tf_lookup_timeout seconds. A scan the tree cannot place
+    # starts as start_from_previous_motion says, and the node warns. A frame
+    # name the tree does not hold, such as a misspelt one, makes every scan
+    # wait the whole of tf_lookup_timeout, and the warning comes at most once
+    # every 10 s. Off, the odometry uses no wheel odometry at all.
+    start_from_wheel_odometry: false
+    odom_frame_id: "odom"
+    tf_lookup_timeout: 0.1
+
     # --------------------------------------------------------------------------
     # Node behaviour
     # --------------------------------------------------------------------------

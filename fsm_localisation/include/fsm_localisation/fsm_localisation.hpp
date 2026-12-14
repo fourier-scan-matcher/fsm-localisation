@@ -25,6 +25,7 @@
 #include <expected>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -83,6 +84,13 @@ struct Parameters
    * scans before it, rather than from the keyframe's own pose.
    */
   bool start_from_previous_motion{false};
+
+  /**
+   * @brief Odometry only. Start each match from the wheel odometry's motion
+   * since the scan before it, where one is given, in place of the previous
+   * motion.
+   */
+  bool start_from_wheel_odometry{false};
 
   int occupancy_threshold{65};
 
@@ -264,7 +272,8 @@ private:
  * keyframe. Both at zero, every scan becomes the keyframe, so each is
  * matched against the scan before it. With `start_from_previous_motion`, a
  * match starts where the scan would lie had it repeated the motion between
- * the two scans before it.
+ * the two scans before it. With `start_from_wheel_odometry`, a match given
+ * the wheel odometry's motion starts where that motion puts the scan.
  */
 class Matcher
 {
@@ -284,9 +293,12 @@ public:
   /**
    * @brief Match a scan against the keyframe.
    * The first scan after construction or after a reset is kept as the
-   * keyframe and yields no result.
+   * keyframe and yields no result. `wheel_motion` is the sensor's motion
+   * since the scan before, as the wheel odometry measured it; it is used
+   * only with `start_from_wheel_odometry`.
    */
-  std::expected<MatchResult, MatchError> process(std::span<const double> ranges);
+  std::expected<MatchResult, MatchError> process(std::span<const double> ranges,
+    const std::optional<Pose>& wheel_motion = std::nullopt);
 
   /**
    * @brief Forget the trajectory and return the accumulated pose to the origin.

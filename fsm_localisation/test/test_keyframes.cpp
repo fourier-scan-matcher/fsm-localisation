@@ -307,3 +307,53 @@ TEST(Keyframes, AStalledMatchReportsALargerTranslationCriterion)
   EXPECT_GT(stalled_result->translation_criterion,
     followed_result->translation_criterion);
 }
+
+/**
+ * @brief A match started from the wheel odometry follows a sensor that has
+ * moved further from the keyframe than a match started at rest can reach.
+ * The wheel motion given is the truth between consecutive scans, and the
+ * keyframe is never renewed, as in the previous-motion test above.
+ */
+TEST(Keyframes, StartingFromTheWheelOdometryFollowsAFarKeyframe)
+{
+  const auto scans = readScans("pure_translation_scans.csv");
+  const auto truth = readTruth("pure_translation_truth.csv");
+  ASSERT_EQ(scans.size(), truth.size());
+
+  fsm_localisation::Parameters parameters = keyframeParameters(1.0, 1.0);
+  parameters.start_from_wheel_odometry = true;
+  fsm_localisation::Matcher wheeled(parameters);
+
+  static_cast<void>(wheeled.process(scans.front()));
+  for (std::size_t s = 1; s < scans.size(); s++)
+    static_cast<void>(
+      wheeled.process(scans[s], relative(truth[s - 1], truth[s])));
+
+  const fsm_localisation::Pose last = wheeled.accumulatedPose();
+  const fsm_localisation::Pose expected =
+    relative(truth.front(), truth.back());
+
+  EXPECT_NEAR(last.x, expected.x, kPositionTolerance);
+  EXPECT_NEAR(last.y, expected.y, kPositionTolerance);
+}
+
+/**
+ * @brief With the wheel start on and no wheel motion given, a match starts
+ * as the other settings say, so the poses equal those with it off.
+ */
+TEST(Keyframes, WithoutAWheelMotionTheWheelStartChangesNothing)
+{
+  const auto scans = readScans("pure_translation_scans.csv");
+
+  std::vector<std::size_t> every(scans.size());
+  for (std::size_t s = 0; s < every.size(); s++)
+    every[s] = s;
+
+  fsm_localisation::Parameters parameters = predictedParameters(1.0, 1.0);
+  parameters.start_from_wheel_odometry = true;
+  fsm_localisation::Matcher wheeled(parameters);
+  fsm_localisation::Matcher predicted(predictedParameters(1.0, 1.0));
+
+  expectSamePose(fedThrough(wheeled, scans, every),
+    fedThrough(predicted, scans, every));
+}

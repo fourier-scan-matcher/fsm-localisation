@@ -38,6 +38,7 @@
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/laser_scan.hpp>
 #include <std_srvs/srv/trigger.hpp>
+#include <tf2/LinearMath/Transform.hpp>
 #include <tf2_ros/buffer.h>
 #include <tf2_ros/transform_broadcaster.hpp>
 #include <tf2_ros/transform_listener.h>
@@ -130,12 +131,26 @@ private:
   void publishPose(const MatchResult& result, const rclcpp::Time& stamp);
   void publishTransform(const MatchResult& result, const rclcpp::Time& stamp);
 
+  /**
+   * @brief Read `tf_lookup_timeout`; refuse to start on a negative or non
+   * finite value.
+   */
+  rclcpp::Duration readTransformTimeout();
+
   Mode readMode();
   Parameters readParameters(const Mode mode);
 
   geometry_msgs::msg::Pose retypePose(const Pose& pose) const;
 
   void scanCallback(sensor_msgs::msg::LaserScan::ConstSharedPtr scan);
+
+  /**
+   * @brief The scan's sensor in the wheel odometry frame at the scan's stamp.
+   * @return `std::nullopt`, after a rate-limited warning, when the transform
+   * tree cannot give it within the lookup timeout.
+   */
+  std::optional<tf2::Transform> sensorInWheelOdometry(
+    const sensor_msgs::msg::LaserScan& scan);
 
   void setInitialPose(
     const std::shared_ptr<std_srvs::srv::Trigger::Request> request,
@@ -184,6 +199,11 @@ private:
   std::string lo_frame_id_;
 
   rclcpp::Time previous_stamp_{0, 0, RCL_ROS_TIME};
+
+  std::string odom_frame_id_;
+
+  /** @brief The sensor in the wheel odometry frame at the last matched scan. */
+  std::optional<tf2::Transform> previous_sensor_in_odom_;
 
   rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr map_subscription_;
   rclcpp::Subscription<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr
