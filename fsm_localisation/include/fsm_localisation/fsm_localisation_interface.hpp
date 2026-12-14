@@ -147,7 +147,8 @@ private:
   /**
    * @brief The scan's sensor in the wheel odometry frame at the scan's stamp.
    * @return `std::nullopt`, after a rate-limited warning, when the transform
-   * tree cannot give it within the lookup timeout.
+   * tree cannot give it within the lookup timeout. After a lookup that found
+   * no route between the two frames, the lookups do not wait until one does.
    */
   std::optional<tf2::Transform> sensorInWheelOdometry(
     const sensor_msgs::msg::LaserScan& scan);
@@ -210,6 +211,9 @@ private:
 
   /** @brief The sensor in the wheel odometry frame at the last matched scan. */
   std::optional<tf2::Transform> previous_sensor_in_odom_;
+
+  /** @brief The last lookup found no route from the wheel odometry frame. */
+  bool route_missing_{false};
 
   rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr map_subscription_;
   rclcpp::Subscription<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr
