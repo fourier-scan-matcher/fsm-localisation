@@ -163,11 +163,11 @@
     # placed in odom_frame_id at each scan's stamp through the transform tree,
     # waiting at most tf_lookup_timeout seconds. A scan the tree cannot place
     # starts as start_from_previous_motion says, and the node warns at most
-    # once every 10 s. When the tree holds no route between the two frames,
-    # such as for a misspelt frame name or a recording without the sensor's
-    # mounting, only that scan waits the whole of tf_lookup_timeout. Later
-    # scans look up without waiting until the tree holds a route again. Off,
-    # the odometry uses no wheel odometry at all.
+    # once every 10 s. While the tree holds no route between the two frames
+    # at its newest time, such as for a misspelt frame name, a recording
+    # without the sensor's mounting or a wheel odometry that has not started
+    # yet, a scan does not wait. Off, the odometry uses no wheel odometry at
+    # all.
     start_from_wheel_odometry: false
     odom_frame_id: "odom"
     tf_lookup_timeout: 0.1

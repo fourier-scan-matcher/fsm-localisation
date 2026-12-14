@@ -29,12 +29,15 @@ long the node waits. Recordings without the laser's mounting are such a tree.
 Waiting the whole timeout on every scan there cost each scan a tenth of a
 second, so the node dropped scans it could have matched.
 
-**The node waits once.** After a lookup has failed for lack of a route, the
-node looks up without waiting, until the tree holds a route again. The first
+**The node does not wait without a route.** While the tree holds no route
+at the newest time it knows, the node looks up without waiting. The first
 case sends scans into a tree that holds no frame at all and times how long
-each takes to come back as odometry.
+each takes to come back as odometry. The second sends them into a tree where
+the wheel odometry frame hangs below a map frame and the laser is in another
+tree, as on the truck for the first second of a recording. There a lookup
+fails on time as well as on the route, and waiting cannot help.
 
-**A route that appears later is used.** The second case puts the laser into
+**A route that appears later is used.** The third case puts the laser into
 the tree after those scans. The first scan after that finds the route without
 waiting, and the node waits again from the scan after it, for a transform that
 comes later than its scan.
@@ -56,6 +59,7 @@ TIMEOUT = 1.0
 ANSWER_BOUND = 0.5 * TIMEOUT
 LATE_TRANSFORM = 0.3
 ODOM_FRAME = 'odom'
+MAP_FRAME = 'map'
 LASER_FRAME = 'base_laser_link'
 POSE = (3.0, 2.5, 0.0)
 FIRST_SECOND = 1700000000
@@ -87,14 +91,19 @@ def stamp_of(index):
             nanoseconds % 1000000000)
 
 
-def laser_in_odom(stamp):
-    """Return the laser at the odometry frame's origin, at a stamp."""
+def identity(stamp, parent, child):
+    """Return a transform from parent to child that moves nothing."""
     message = TransformStamped()
     message.header.stamp.sec, message.header.stamp.nanosec = stamp
-    message.header.frame_id = ODOM_FRAME
-    message.child_frame_id = LASER_FRAME
+    message.header.frame_id = parent
+    message.child_frame_id = child
     message.transform.rotation.w = 1.0
     return TFMessage(transforms=[message])
+
+
+def laser_in_odom(stamp):
+    """Return the laser at the odometry frame's origin, at a stamp."""
+    return identity(stamp, ODOM_FRAME, LASER_FRAME)
 
 
 class TestWheelStartWithoutRoute(unittest.TestCase):
@@ -111,6 +120,7 @@ class TestWheelStartWithoutRoute(unittest.TestCase):
 
         cls.harness.publish(build_scan(cls.take_stamp(), POSE))
         cls.harness.spin(TIMEOUT + 0.5)
+        cls.map_stamp = cls.take_stamp()
 
     @classmethod
     def tearDownClass(cls):
@@ -148,24 +158,41 @@ class TestWheelStartWithoutRoute(unittest.TestCase):
                            'odometry' % stamp)
         return time.monotonic() - sent
 
-    def test_1_without_a_route_the_node_waits_once(self):
-        """
-        Answer each scan after the first well within the lookup timeout.
-
-        The first scan, sent when the case set up, waited the whole timeout.
-        The bound is half the timeout, which a scan that waits the whole
-        timeout cannot meet.
-        """
+    def assert_answered_without_waiting(self, tree):
+        """Require three scans to come back within half the timeout."""
         times = [self.answer_time(self.take_stamp()) for _ in range(3)]
 
         self.assertLess(max(times), ANSWER_BOUND,
-                        'with no route to the laser, three scans after the '
-                        'first took %s s to come back. The bound is %.2f s, '
-                        'half the lookup timeout of %.2f s'
-                        % (', '.join('%.3f' % t for t in times),
+                        'with %s, three scans took %s s to come back. The '
+                        'bound is %.2f s, half the lookup timeout of %.2f s'
+                        % (tree, ', '.join('%.3f' % t for t in times),
                            ANSWER_BOUND, TIMEOUT))
 
-    def test_2_a_route_that_appears_later_is_waited_for_again(self):
+    def test_1_without_a_route_the_node_does_not_wait(self):
+        """
+        Answer each scan well within the lookup timeout, with no frames.
+
+        The first scan was sent when the case set up. The bound is half the
+        timeout, which a scan that waits the whole timeout cannot meet.
+        """
+        self.assert_answered_without_waiting('no frame in the tree')
+
+    def test_2_with_odom_in_another_tree_the_node_does_not_wait(self):
+        """
+        Answer each scan well within the lookup timeout, odom under map.
+
+        The map frame's one transform to odom is older than every scan after
+        it, so each lookup fails on time before it fails on the route, and a
+        node that waits whenever the failure is on time waits every scan.
+        """
+        self.transform_publisher.publish(
+            identity(self.map_stamp, MAP_FRAME, ODOM_FRAME))
+        self.harness.spin(0.2)
+
+        self.assert_answered_without_waiting(
+            'odom below map and the laser in another tree')
+
+    def test_3_a_route_that_appears_later_is_waited_for_again(self):
         """
         Wait for a late transform once the tree has held a route.
 

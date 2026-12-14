@@ -1021,8 +1021,10 @@ void Interface::scanCallback(sensor_msgs::msg::LaserScan::ConstSharedPtr scan)
 std::optional<tf2::Transform> Interface::sensorInWheelOdometry(
   const sensor_msgs::msg::LaserScan& scan)
 {
+  const bool route_known = transform_buffer_->canTransform(odom_frame_id_,
+    scan.header.frame_id, tf2::TimePointZero);
   const rclcpp::Duration timeout =
-    route_missing_ ? rclcpp::Duration(0, 0) : transform_timeout_;
+    route_known ? transform_timeout_ : rclcpp::Duration(0, 0);
 
   geometry_msgs::msg::TransformStamped placement;
 
@@ -1033,18 +1035,12 @@ std::optional<tf2::Transform> Interface::sensorInWheelOdometry(
   }
   catch (const tf2::TransformException& exception)
   {
-    route_missing_ =
-      dynamic_cast<const tf2::LookupException*>(&exception) != nullptr ||
-      dynamic_cast<const tf2::ConnectivityException*>(&exception) != nullptr;
-
     RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), kSlowInterval,
       "The sensor could not be placed in %s within %.3f s, so this match "
       "does not start from the wheel odometry: %s", odom_frame_id_.c_str(),
       timeout.seconds(), exception.what());
     return std::nullopt;
   }
-
-  route_missing_ = false;
 
   const auto& translation = placement.transform.translation;
   const auto& rotation = placement.transform.rotation;
