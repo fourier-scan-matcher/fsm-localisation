@@ -186,6 +186,12 @@ private:
 
   std::unique_ptr<Matcher> matcher_;
 
+  /**
+   * @brief Held while a scan is matched and published, and while a service
+   * clears the trajectory or sets the initial pose.
+   */
+  std::mutex matcher_mutex_;
+
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odometry_publisher_;
   rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr pose_publisher_;
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_publisher_;

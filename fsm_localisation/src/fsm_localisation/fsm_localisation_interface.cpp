@@ -367,8 +367,11 @@ void Interface::clearTrajectory(
 
   const bool was_locked = locked_;
   locked_ = true;
-  matcher_->clearTrajectory();
-  path_.poses.clear();
+  {
+    const std::lock_guard<std::mutex> lock(matcher_mutex_);
+    matcher_->clearTrajectory();
+    path_.poses.clear();
+  }
   locked_ = was_locked;
 
   response->success = true;
@@ -962,6 +965,8 @@ void Interface::scanCallback(sensor_msgs::msg::LaserScan::ConstSharedPtr scan)
     }
   }
 
+  const std::lock_guard<std::mutex> lock(matcher_mutex_);
+
   const std::expected<MatchResult, MatchError> result =
     matcher_->process(ranges, wheel_motion);
 
@@ -1088,7 +1093,10 @@ void Interface::setInitialPose(
     message.pose.pose.position.y,
     *yaw};
 
-  matcher_->setInitialPose(pose);
+  {
+    const std::lock_guard<std::mutex> lock(matcher_mutex_);
+    matcher_->setInitialPose(pose);
+  }
 
   response->success = true;
   response->message = "initial pose set";
