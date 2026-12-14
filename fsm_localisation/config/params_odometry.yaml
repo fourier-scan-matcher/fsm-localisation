@@ -172,6 +172,16 @@
     # yet, a scan does not wait. Off, the odometry uses no wheel odometry at
     # all.
     start_from_wheel_odometry: false
+
+    # The fastest the sensor can move, in metres per second, and turn, in
+    # radians per second. A match that puts the sensor further from the last
+    # scan, or turns it further, than that over the time between the two
+    # scans' stamps is refused: the scan gets no pose, and the next scan is
+    # matched as if it had not come. A match started from the previous motion
+    # that went wrong once would otherwise pass its wrong motion on to every
+    # match after it. 0 sets no limit.
+    max_speed:     0.0
+    max_turn_rate: 0.0
     odom_frame_id: "odom"
     tf_lookup_timeout: 0.1
 

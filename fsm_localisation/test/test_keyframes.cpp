@@ -294,6 +294,80 @@ TEST(Keyframes, StartingFromThePreviousMotionScalesItByTheTimeSinceTheLastScan)
 }
 
 /**
+ * @brief A match whose motion since the last scan is faster than max_speed is
+ * refused and leaves the trajectory as it was, and the next scan is matched
+ * as if the refused one had never come.
+ * The fixture's scans lie 5 cm apart. Given 10 ms apart they move at 5 m/s,
+ * over the limit of 1 m/s; given 0.1 s apart, at 0.5 m/s, under it.
+ */
+TEST(Keyframes, AMatchFasterThanTheSpeedLimitIsRefused)
+{
+  const auto scans = readScans("pure_translation_scans.csv");
+  const auto truth = readTruth("pure_translation_truth.csv");
+
+  fsm_localisation::Parameters parameters = predictedParameters(1.0, 1.0);
+  parameters.max_speed = 1.0;
+  fsm_localisation::Matcher limited(parameters);
+
+  static_cast<void>(limited.process(scans.at(0), std::nullopt, 0.0));
+
+  const auto refused = limited.process(scans.at(1), std::nullopt, 0.01);
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error(), fsm_localisation::MatchError::implausible_motion);
+  expectSamePose(limited.accumulatedPose(), fsm_localisation::Pose{});
+
+  const auto accepted =
+    limited.process(scans.at(2), std::nullopt, 2.0 * kScanPeriod);
+  ASSERT_TRUE(accepted.has_value());
+
+  const fsm_localisation::Pose found = limited.accumulatedPose();
+  const fsm_localisation::Pose expected = relative(truth.at(0), truth.at(2));
+  EXPECT_NEAR(found.x, expected.x, kPositionTolerance);
+  EXPECT_NEAR(found.y, expected.y, kPositionTolerance);
+}
+
+/**
+ * @brief A match that turns faster than max_turn_rate is refused.
+ * The fixture's scans turn 0.02 rad apart. Given 0.1 s apart they turn at
+ * 0.2 rad/s, over the limit of 0.1 rad/s; given 1 s apart, at 0.02 rad/s.
+ */
+TEST(Keyframes, AMatchTurningFasterThanTheTurnLimitIsRefused)
+{
+  const auto scans = readScans("pure_rotation_scans.csv");
+
+  fsm_localisation::Parameters parameters = predictedParameters(1.0, 1.0);
+  parameters.max_turn_rate = 0.1;
+
+  fsm_localisation::Matcher fast(parameters);
+  static_cast<void>(fast.process(scans.at(0), std::nullopt, 0.0));
+  const auto refused = fast.process(scans.at(1), std::nullopt, kScanPeriod);
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error(), fsm_localisation::MatchError::implausible_motion);
+
+  fsm_localisation::Matcher slow(parameters);
+  static_cast<void>(slow.process(scans.at(0), std::nullopt, 0.0));
+  EXPECT_TRUE(slow.process(scans.at(1), std::nullopt, 1.0).has_value());
+}
+
+/**
+ * @brief A motion limit below zero is refused, naming the setting.
+ */
+TEST(Keyframes, NegativeMotionLimitsAreRefused)
+{
+  fsm_localisation::Parameters speed = keyframeParameters(0.0, 0.0);
+  speed.max_speed = -1.0;
+  const std::string speed_problem = fsm_localisation::validate(speed);
+  EXPECT_NE(speed_problem.find("max_speed"), std::string::npos)
+    << speed_problem;
+
+  fsm_localisation::Parameters turn = keyframeParameters(0.0, 0.0);
+  turn.max_turn_rate = -1.0;
+  const std::string turn_problem = fsm_localisation::validate(turn);
+  EXPECT_NE(turn_problem.find("max_turn_rate"), std::string::npos)
+    << turn_problem;
+}
+
+/**
  * @brief A scan matched against an identical keyframe reports a translation
  * criterion of zero, the mean absolute range difference of the two scans.
  * The keyframe is turned into points and cast again, so the zero holds to

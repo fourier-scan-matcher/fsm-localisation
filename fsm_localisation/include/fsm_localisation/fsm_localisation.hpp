@@ -92,6 +92,19 @@ struct Parameters
    */
   bool start_from_wheel_odometry{false};
 
+  /**
+   * @brief Odometry only. The fastest the sensor can move, in metres per
+   * second. A match that puts it further from the last scan than that over
+   * the time between their stamps is refused. Zero sets no limit.
+   */
+  double max_speed{0.0};
+
+  /**
+   * @brief Odometry only. The fastest the sensor can turn, in radians per
+   * second, refused as `max_speed` is. Zero sets no limit.
+   */
+  double max_turn_rate{0.0};
+
   int occupancy_threshold{65};
 
   std::string map_scan_method{"ray_marching"};
@@ -129,6 +142,8 @@ enum class MatchError
   scan_too_short,
 
   scan_entirely_invalid,
+
+  implausible_motion,
 };
 
 /**
@@ -335,6 +350,12 @@ private:
    * the time it took; the last increment as it is without both times.
    */
   Eigen::Matrix3d predictedMotion(const std::optional<double>& stamp) const;
+
+  /**
+   * @brief Whether a motion over `elapsed` seconds keeps within `max_speed`
+   * and `max_turn_rate`.
+   */
+  bool isPlausible(const Pose& motion, double elapsed) const;
 
   Parameters parameters_;
 

@@ -173,6 +173,14 @@ std::string validate(const Parameters& parameters)
     return "keyframe_angle must be a finite number and not negative, got "
       + std::to_string(parameters.keyframe_angle);
 
+  if (!isFinite(parameters.max_speed) || parameters.max_speed < 0.0)
+    return "max_speed must be a finite number and not negative, got "
+      + std::to_string(parameters.max_speed);
+
+  if (!isFinite(parameters.max_turn_rate) || parameters.max_turn_rate < 0.0)
+    return "max_turn_rate must be a finite number and not negative, got "
+      + std::to_string(parameters.max_turn_rate);
+
   if (parameters.ray_search != "angular" && parameters.ray_search != "windowed")
     return "ray_search must be \"angular\" or \"windowed\", got \""
       + parameters.ray_search + "\"";
@@ -255,6 +263,16 @@ Pose Matcher::accumulatedPose() const
   return poseOf(accumulated_);
 }
 
+bool Matcher::isPlausible(const Pose& motion, const double elapsed) const
+{
+  const bool too_fast = parameters_.max_speed > 0.0 &&
+    std::hypot(motion.x, motion.y) > parameters_.max_speed * elapsed;
+  const bool turns_too_fast = parameters_.max_turn_rate > 0.0 &&
+    std::fabs(motion.t) > parameters_.max_turn_rate * elapsed;
+
+  return !too_fast && !turns_too_fast;
+}
+
 Eigen::Matrix3d Matcher::predictedMotion(
   const std::optional<double>& stamp) const
 {
@@ -323,7 +341,14 @@ Matcher::process(std::span<const double> ranges,
   const Eigen::Matrix3d previous = accumulated_;
   const bool matched_against_previous = keyframe_is_previous_;
 
-  accumulated_ = FSM::Utils::computeTransform(match.pose, keyframe_);
+  const Eigen::Matrix3d matched =
+    FSM::Utils::computeTransform(match.pose, keyframe_);
+
+  if (stamp && last_stamp_ &&
+    !isPlausible(poseOf(previous.inverse() * matched), *stamp - *last_stamp_))
+    return std::unexpected(MatchError::implausible_motion);
+
+  accumulated_ = matched;
   trajectory_.push_back(accumulatedPose());
   last_increment_ = previous.inverse() * accumulated_;
   last_increment_duration_ = stamp && last_stamp_

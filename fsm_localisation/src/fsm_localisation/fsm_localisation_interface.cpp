@@ -575,6 +575,8 @@ void Interface::declareParameters()
   declare_parameter("keyframe_angle", 0.0);
   declare_parameter("start_from_previous_motion", false);
   declare_parameter("start_from_wheel_odometry", false);
+  declare_parameter("max_speed", 0.0);
+  declare_parameter("max_turn_rate", 0.0);
   declare_parameter("odom_frame_id", "odom");
 
   declare_parameter("initial_pose_topic", name + "/initial_pose");
@@ -873,6 +875,8 @@ Parameters Interface::readParameters(const Mode mode)
       get_parameter("start_from_previous_motion").as_bool();
     parameters.start_from_wheel_odometry =
       get_parameter("start_from_wheel_odometry").as_bool();
+    parameters.max_speed = get_parameter("max_speed").as_double();
+    parameters.max_turn_rate = get_parameter("max_turn_rate").as_double();
   }
 
   if (mode == Mode::amelioration)
@@ -980,6 +984,13 @@ void Interface::scanCallback(sensor_msgs::msg::LaserScan::ConstSharedPtr scan)
       RCLCPP_WARN(get_logger(),
         "Scan carries %zu ranges but size_scan is %zu; ignoring it",
         ranges.size(), matcher_->parameters().size_scan);
+    }
+
+    if (result.error() == MatchError::implausible_motion)
+    {
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), kSlowInterval,
+        "A match moved the sensor faster than max_speed or turned it faster "
+        "than max_turn_rate since the last scan; this scan is not used");
     }
 
     previous_stamp_ = stamp;
