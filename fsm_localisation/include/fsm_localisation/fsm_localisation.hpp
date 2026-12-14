@@ -295,10 +295,13 @@ public:
    * The first scan after construction or after a reset is kept as the
    * keyframe and yields no result. `wheel_motion` is the sensor's motion
    * since the scan before, as the wheel odometry measured it; it is used
-   * only with `start_from_wheel_odometry`.
+   * only with `start_from_wheel_odometry`. `stamp` is the scan's time in
+   * seconds; with it, a match started from the previous motion scales that
+   * motion by the time since the last scan over the time it took.
    */
   std::expected<MatchResult, MatchError> process(std::span<const double> ranges,
-    const std::optional<Pose>& wheel_motion = std::nullopt);
+    const std::optional<Pose>& wheel_motion = std::nullopt,
+    const std::optional<double>& stamp = std::nullopt);
 
   /**
    * @brief Forget the trajectory and return the accumulated pose to the origin.
@@ -327,6 +330,12 @@ public:
   std::size_t matchSize() const { return match_size_; }
 
 private:
+  /**
+   * @brief The last increment, scaled by the time since the last scan over
+   * the time it took; the last increment as it is without both times.
+   */
+  Eigen::Matrix3d predictedMotion(const std::optional<double>& stamp) const;
+
   Parameters parameters_;
 
   std::size_t match_size_{0};
@@ -343,6 +352,12 @@ private:
 
   /** @brief The motion from the scan before the last one to the last one. */
   Eigen::Matrix3d last_increment_{Eigen::Matrix3d::Identity()};
+
+  /** @brief The stamp of the last scan, when it carried one. */
+  std::optional<double> last_stamp_;
+
+  /** @brief The time `last_increment_` took, when both scans had stamps. */
+  std::optional<double> last_increment_duration_;
   unsigned int scans_seen_{0};
 };
 

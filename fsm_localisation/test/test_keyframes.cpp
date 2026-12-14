@@ -39,6 +39,7 @@ const unsigned int kSeed = 20261213U;
 const double kStepDistance = 0.05;
 
 const double kPositionTolerance = 0.01;
+const double kScanPeriod = 0.1;
 
 std::string fixture(const std::string& name)
 {
@@ -259,6 +260,37 @@ TEST(Keyframes, StartingFromThePreviousMotionFollowsAFarKeyframe)
 
   EXPECT_NEAR(last.x, expected.x, kPositionTolerance);
   EXPECT_NEAR(last.y, expected.y, kPositionTolerance);
+}
+
+/**
+ * @brief A match started from the previous motion scales that motion by the
+ * time since the last matched scan, so it follows a sensor whose scans were
+ * not all matched.
+ * Three scans are matched, the next eight are left out, as a node drops scans
+ * that arrive while it is busy, and three more are matched. The stamps are
+ * the fixture's, 0.1 s apart, and the keyframe is never renewed. Measured:
+ * with the motion unscaled the last scan ended 0.32 m from the truth, and
+ * with it scaled under 0.1 mm. The tolerance is the far keyframe test's.
+ */
+TEST(Keyframes, StartingFromThePreviousMotionScalesItByTheTimeSinceTheLastScan)
+{
+  const auto scans = readScans("pure_translation_scans.csv");
+  const auto truth = readTruth("pure_translation_truth.csv");
+  ASSERT_EQ(scans.size(), truth.size());
+
+  const std::vector<std::size_t> matched{0, 1, 2, 11, 12, 13};
+
+  fsm_localisation::Matcher predicted(predictedParameters(1.0, 1.0));
+  for (const std::size_t s : matched)
+    static_cast<void>(predicted.process(scans.at(s), std::nullopt,
+      kScanPeriod * static_cast<double>(s)));
+
+  const fsm_localisation::Pose found = predicted.accumulatedPose();
+  const fsm_localisation::Pose expected =
+    relative(truth.front(), truth.at(matched.back()));
+
+  EXPECT_NEAR(found.x, expected.x, kPositionTolerance);
+  EXPECT_NEAR(found.y, expected.y, kPositionTolerance);
 }
 
 /**

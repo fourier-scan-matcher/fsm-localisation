@@ -968,7 +968,7 @@ void Interface::scanCallback(sensor_msgs::msg::LaserScan::ConstSharedPtr scan)
   const std::lock_guard<std::mutex> lock(matcher_mutex_);
 
   const std::expected<MatchResult, MatchError> result =
-    matcher_->process(ranges, wheel_motion);
+    matcher_->process(ranges, wheel_motion, stamp.seconds());
 
   if (result.has_value() || result.error() == MatchError::no_reference_yet)
     previous_sensor_in_odom_ = sensor_in_odom;

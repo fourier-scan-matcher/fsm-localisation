@@ -70,6 +70,34 @@ Pose poseOf(const Eigen::Matrix3d& transform)
     std::atan2(transform(1, 0), transform(0, 0))};
 }
 
+/**
+ * @brief A planar motion scaled as a constant twist: the same turning rate
+ * and speed along the arc, for `ratio` times as long.
+ */
+Eigen::Matrix3d scaledMotion(const Eigen::Matrix3d& motion, const double ratio)
+{
+  const Pose pose = poseOf(motion);
+  const double turned = ratio * pose.t;
+
+  const auto arc = [](const double angle) -> std::pair<double, double>
+  {
+    if (std::fabs(angle) < 1e-9)
+      return {1.0, 0.0};
+    return {std::sin(angle) / angle, (1.0 - std::cos(angle)) / angle};
+  };
+
+  const auto [a, b] = arc(pose.t);
+  const double determinant = a * a + b * b;
+  const double vx = (a * pose.x + b * pose.y) / determinant;
+  const double vy = (-b * pose.x + a * pose.y) / determinant;
+
+  const auto [c, d] = arc(turned);
+
+  return FSM::Utils::computeTransform(
+    Pose{ratio * (c * vx - d * vy), ratio * (d * vx + c * vy), turned},
+    Eigen::Matrix3d::Identity());
+}
+
 std::optional<std::vector<double>> reduceScan(
   const std::span<const double> ranges,
   std::size_t& match_size,
@@ -227,6 +255,17 @@ Pose Matcher::accumulatedPose() const
   return poseOf(accumulated_);
 }
 
+Eigen::Matrix3d Matcher::predictedMotion(
+  const std::optional<double>& stamp) const
+{
+  if (!stamp || !last_stamp_ || !last_increment_duration_ ||
+    *last_increment_duration_ <= 0.0)
+    return last_increment_;
+
+  return scaledMotion(last_increment_,
+    (*stamp - *last_stamp_) / *last_increment_duration_);
+}
+
 void Matcher::clearTrajectory()
 {
   trajectory_.clear();
@@ -236,7 +275,8 @@ void Matcher::clearTrajectory()
 
 std::expected<MatchResult, MatchError>
 Matcher::process(std::span<const double> ranges,
-  const std::optional<Pose>& wheel_motion)
+  const std::optional<Pose>& wheel_motion,
+  const std::optional<double>& stamp)
 {
   if (ranges.size() < parameters_.size_scan)
     return std::unexpected(MatchError::scan_too_short);
@@ -256,6 +296,7 @@ Matcher::process(std::span<const double> ranges,
   if (reference_scan_.empty())
   {
     reference_scan_ = std::move(scan);
+    last_stamp_ = stamp;
     return std::unexpected(MatchError::no_reference_yet);
   }
 
@@ -272,7 +313,7 @@ Matcher::process(std::span<const double> ranges,
       FSM::Utils::computeTransform(*wheel_motion,
         Eigen::Matrix3d::Identity()))
     : parameters_.start_from_previous_motion
-    ? poseOf(keyframe_.inverse() * accumulated_ * last_increment_)
+    ? poseOf(keyframe_.inverse() * accumulated_ * predictedMotion(stamp))
     : origin;
 
   const FSM::MatchOutput match = FSM::Match::fmt(scan, start,
@@ -285,6 +326,9 @@ Matcher::process(std::span<const double> ranges,
   accumulated_ = FSM::Utils::computeTransform(match.pose, keyframe_);
   trajectory_.push_back(accumulatedPose());
   last_increment_ = previous.inverse() * accumulated_;
+  last_increment_duration_ = stamp && last_stamp_
+    ? std::optional<double>(*stamp - *last_stamp_) : std::nullopt;
+  last_stamp_ = stamp;
 
   keyframe_is_previous_ =
     std::hypot(match.pose.x, match.pose.y) >= parameters_.keyframe_distance
