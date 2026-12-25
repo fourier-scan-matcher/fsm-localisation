@@ -290,6 +290,13 @@ struct output_params
   double translation_iterations;
   double intersections_times;
   unsigned int num_recoveries;
+
+  /**
+   * @brief The match gave up because its start lies outside the reference
+   * scan and so does everything within `xy_bound` of it. Its pose is that
+   * start.
+   */
+  bool start_outside_reference;
   std::vector< Pose > trajectory;
 
   double rc;
@@ -305,6 +312,7 @@ struct output_params
     translation_iterations = 0;
     intersections_times = 0;
     num_recoveries = 0;
+    start_outside_reference = false;
     rc = 0;
     tc = 0;
   };
@@ -1066,6 +1074,8 @@ class Utils
     const RaySearch ray_search,
     const unsigned int seed = 0)
   {
+    constexpr unsigned int max_draws = 1000;
+
     if (reference.isGrid())
     {
       if (dist_threshold > 0.0)
@@ -1086,8 +1096,6 @@ class Utils
       const double rt = distribution_t(generator_t);
       candidate_pose.t = base_pose.t + rt;
       candidate_pose.t = Utils::wrapAngle(candidate_pose.t);
-
-      constexpr unsigned int max_draws = 1000;
 
       for (unsigned int draw = 0; draw < max_draws; draw++)
       {
@@ -1127,7 +1135,7 @@ class Utils
     real_pose_ass.t = Utils::wrapAngle(real_pose_ass.t);
 
     bool pose_found = false;
-    while (!pose_found)
+    for (unsigned int draw = 0; draw < max_draws && !pose_found; draw++)
     {
       pose_found = true;
       const double rx = distribution_x(generator_x);
@@ -1152,6 +1160,9 @@ class Utils
       }
       else pose_found = false;
     }
+
+    if (!pose_found)
+      return std::nullopt;
 
     const std::vector< std::pair<double,double> > intersections =
       X::find(real_pose_ass, map, map.size(), ray_search);
@@ -3893,6 +3904,12 @@ class Match
         *result_pose = l2recovery(virtual_pose, map, ip.xy_bound, ip.t_bound,
           ip.ray_search, ip.rng_seed);
 
+        if (!map.isGrid() && !Utils::isPositionInMap(*result_pose, map))
+        {
+          op->start_outside_reference = true;
+          break;
+        }
+
         counter = min_counter;
         current_magnification_size = min_magnification_size;
       }
@@ -3956,34 +3973,25 @@ class Match
     Diagnostics::report("*********************************");
 #endif
 
-    if (map.isGrid())
-    {
-      constexpr unsigned int max_attempts = 10;
-
-      std::optional<Pose> output_pose;
-      for (unsigned int attempt = 0;
-        attempt < max_attempts && !output_pose;
-        attempt++)
-      {
-        output_pose = Utils::generatePose(input_pose, map,
-          1*xy_bound, t_bound, 0.0, ray_search, seed);
-      }
-
-      if (output_pose)
-        return *output_pose;
-
-      Diagnostics::report(
-        "Match::l2recovery: attempt bound exhausted, no free position found, "
-        "returning the input pose unchanged");
-
-      return input_pose;
-    }
+    constexpr unsigned int max_attempts = 10;
 
     std::optional<Pose> output_pose;
-    while (!(output_pose = Utils::generatePose(input_pose, map,
-        1*xy_bound, t_bound, 0.0, ray_search, seed)));
+    for (unsigned int attempt = 0;
+      attempt < max_attempts && !output_pose;
+      attempt++)
+    {
+      output_pose = Utils::generatePose(input_pose, map,
+        1*xy_bound, t_bound, 0.0, ray_search, seed);
+    }
 
-    return *output_pose;
+    if (output_pose)
+      return *output_pose;
+
+    Diagnostics::report(
+      "Match::l2recovery: attempt bound exhausted, no free position found, "
+      "returning the input pose unchanged");
+
+    return input_pose;
   }
 };
 }

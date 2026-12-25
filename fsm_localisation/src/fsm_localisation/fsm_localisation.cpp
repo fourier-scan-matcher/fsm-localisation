@@ -338,6 +338,9 @@ Matcher::process(std::span<const double> ranges,
     reference_points, FSM::DFTUtils::forwardPlan(match_size_),
     FSM::DFTUtils::inversePlan(match_size_), input_parameters);
 
+  if (match.op.start_outside_reference)
+    return std::unexpected(MatchError::start_outside_reference);
+
   const Eigen::Matrix3d previous = accumulated_;
   const bool matched_against_previous = keyframe_is_previous_;
 

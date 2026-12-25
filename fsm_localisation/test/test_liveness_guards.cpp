@@ -30,8 +30,8 @@
  * below has none, so both bounds are reached on every run, which is what
  * lets this file assert that they are reached at all rather than trust that
  * they would be.
- * The ring path is not tested here. It has no such bound, on purpose, and
- * that is unchanged by any of this.
+ * The ring path has the same two bounds. test_keyframes.cpp reaches them with
+ * a match that starts outside its keyframe.
  */
 
 #include <gtest/gtest.h>

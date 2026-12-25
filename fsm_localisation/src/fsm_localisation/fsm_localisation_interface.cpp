@@ -993,6 +993,13 @@ void Interface::scanCallback(sensor_msgs::msg::LaserScan::ConstSharedPtr scan)
         "than max_turn_rate since the last scan; this scan is not used");
     }
 
+    if (result.error() == MatchError::start_outside_reference)
+    {
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), kSlowInterval,
+        "A match started outside the scan that it is matched against, and "
+        "every new start around it was outside too; this scan is not used");
+    }
+
     previous_stamp_ = stamp;
     return;
   }

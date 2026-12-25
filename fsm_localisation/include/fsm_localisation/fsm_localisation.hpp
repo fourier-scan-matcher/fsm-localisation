@@ -144,6 +144,8 @@ enum class MatchError
   scan_entirely_invalid,
 
   implausible_motion,
+
+  start_outside_reference,
 };
 
 /**

@@ -41,6 +41,8 @@ const double kStepDistance = 0.05;
 const double kPositionTolerance = 0.01;
 const double kScanPeriod = 0.1;
 
+const double kFarOutsideTheFixture = 1000.0;
+
 std::string fixture(const std::string& name)
 {
   return std::string(FSM_LOCALISATION_TEST_FIXTURES) + "/" + name;
@@ -441,6 +443,37 @@ TEST(Keyframes, StartingFromTheWheelOdometryFollowsAFarKeyframe)
 
   EXPECT_NEAR(last.x, expected.x, kPositionTolerance);
   EXPECT_NEAR(last.y, expected.y, kPositionTolerance);
+}
+
+/**
+ * @brief A match that starts far outside the outline of the keyframe is
+ * refused and leaves the trajectory as it was, and the next scan is matched
+ * as if the refused one had never come.
+ * The wheel motion given for the refused scan is far longer than the room of
+ * the fixture, and that for the next scan is the truth.
+ */
+TEST(Keyframes, AMatchStartedOutsideTheKeyframeIsRefused)
+{
+  const auto scans = readScans("pure_translation_scans.csv");
+  const auto truth = readTruth("pure_translation_truth.csv");
+
+  fsm_localisation::Parameters parameters = keyframeParameters(1.0, 1.0);
+  parameters.start_from_wheel_odometry = true;
+  fsm_localisation::Matcher wheeled(parameters);
+  static_cast<void>(wheeled.process(scans.at(0)));
+
+  const auto refused = wheeled.process(scans.at(1),
+    fsm_localisation::Pose{kFarOutsideTheFixture, 0.0, 0.0});
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error(),
+    fsm_localisation::MatchError::start_outside_reference);
+  expectSamePose(wheeled.accumulatedPose(), fsm_localisation::Pose{});
+
+  const fsm_localisation::Pose expected = relative(truth.at(0), truth.at(2));
+  const auto accepted = wheeled.process(scans.at(2), expected);
+  ASSERT_TRUE(accepted.has_value());
+  EXPECT_NEAR(accepted->accumulated.x, expected.x, kPositionTolerance);
+  EXPECT_NEAR(accepted->accumulated.y, expected.y, kPositionTolerance);
 }
 
 /**
