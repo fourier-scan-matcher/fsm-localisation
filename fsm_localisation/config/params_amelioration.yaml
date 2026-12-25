@@ -132,9 +132,9 @@
     num_iterations: 2
 
     # Axis-wise and angular radii for generating a new initial estimate when a
-    # match goes badly and a recovery is attempted. These also bound how far
-    # from the estimate a correction will look, so an estimate expected to be
-    # badly out needs a larger xy_bound.
+    # match goes badly and a recovery is attempted. A correction itself may move
+    # further than xy_bound from the estimate, unless enforce_translation_bound
+    # is on.
     xy_bound: 0.2
     t_bound:  0.785398163397448
 
