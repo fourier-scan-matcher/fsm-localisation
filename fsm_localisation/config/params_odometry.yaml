@@ -1,20 +1,22 @@
 #______________________________________________________________________________
-# Lidar odometry: match each scan against the one before it and report how far
-# the sensor moved between them. No map and no pose estimate are needed.
+# Lidar odometry. The node matches each scan against the scan before it, and
+# reports how far the sensor moved between the two. It needs no map and no
+# pose estimate.
 #
 # Launch it with
 #
 #   ros2 launch fsm_localisation fsm_localisation.launch.xml
 #
-# which uses this file and the node name fsm_localisation by default. To run
-# this alongside a correcting node, give each one its own name and its own file:
+# That command uses this file and the node name fsm_localisation by default.
+# To run this node beside a correcting node, give each node a name and a file
+# of its own:
 #
 #   ros2 launch fsm_localisation fsm_localisation.launch.xml \
 #     node_name:=fsm_localisation_odometry
 #
-# The key below is the wildcard rather than a node name, so this file applies
-# whatever the node is called and renaming the node cannot silently drop every
-# setting in it.
+# The key below is the wildcard /** and not a node name. This file therefore
+# applies whatever the node is called, and a node that is renamed does not
+# silently lose every setting in this file.
 #______________________________________________________________________________
 /**:
   ros__parameters:
@@ -22,25 +24,35 @@
     # --------------------------------------------------------------------------
     # Mode
     # --------------------------------------------------------------------------
-    # There is no default: a node that does not know which of the two things it
-    # does has nothing sensible to fall back on, and it refuses to start rather
-    # than guess. The settings of the other mode live in params_amelioration.yaml
-    # and are not read here, so nothing in that file can stop this node.
+    # What the node does, which is "odometry" or "amelioration". This setting
+    # has no default. A node without it refuses to start, because it cannot
+    # guess which of the two you want.
+    #
+    # The settings of the other mode are in params_amelioration.yaml. A node in
+    # odometry mode does not read them, so nothing in that file can stop this
+    # node.
     mode: "odometry"
 
     # --------------------------------------------------------------------------
     # IO topics
     # --------------------------------------------------------------------------
-    # 2d scans are read here. Odometry mode lays each one out over a whole turn,
-    # so it expects a sensor that sees all the way round.
+    # Where the node reads the 2D scans. Odometry mode lays each scan out over
+    # a whole turn, so it expects a sensor that sees all the way round.
     scan_topic: "/base_scan"
 
-    # Optional; where an initial pose estimate may be provided. Otherwise the
-    # trajectory starts at (0,0,0).
+    # Where the node can read a pose to start from. This topic is optional.
+    # Without an initial pose the path starts at x = 0, y = 0 and a heading of
+    # 0.
     initial_pose_topic: "/amcl_pose"
 
-    # The pose accumulated from every match so far, the whole trajectory, and
-    # the displacement between the last two scans as an odometry message.
+    # Where the node publishes its three results.
+    #
+    # pose_estimate_topic carries the pose that all matches so far add up to.
+    # path_estimate_topic carries the whole path, which is every such pose
+    # since the start. lo_topic carries the motion between the last two scans,
+    # as an odometry message. For example, a sensor that drives straight at
+    # 1 m/s and scans 10 times a second gives a motion of 0.1 m on lo_topic for
+    # each scan.
     pose_estimate_topic: "fsm_localisation/pose_estimate"
     path_estimate_topic: "fsm_localisation/path_estimate"
     lo_topic:            "fsm_localisation/lo"
@@ -48,184 +60,277 @@
     # --------------------------------------------------------------------------
     # Frames
     # --------------------------------------------------------------------------
-    # The node publishes the current pose estimate with respect to
-    # global_frame_id. Frame names carry no leading slash; tf2 rejects one.
+    # The frame that the pose and the path are given in. Write frame names
+    # without a leading slash, because tf2 rejects a name that starts with one.
     global_frame_id: "map"
 
-    # The node places base_frame_id in lo_frame_id at every matched scan. The
-    # transform is the displacement of the laser since the last matched scan.
-    # base_frame_id is a frame of the node's own, so that no frame of the
-    # robot's tree gains a second parent. Set it to the laser's own frame only
-    # when nothing else places that frame. On a robot whose tree places the
-    # laser, the laser would lose its place there. A correcting node beside
-    # this one could then make no correction, and start_from_wheel_odometry
-    # would no longer find the laser in odom_frame_id.
+    # The two frames of the transform that the node publishes at every matched
+    # scan. The transform goes from lo_frame_id to base_frame_id, and it is the
+    # motion of the sensor since the last matched scan.
+    #
+    # By default base_frame_id is a frame of the node's own, and it is best
+    # left so. A frame can have one parent only. If you put the real frame of
+    # the sensor here, for example "laser", the sensor gets lo_frame_id as its
+    # parent and loses its place on the robot. A correcting node beside this
+    # one could then make no correction, and start_from_wheel_odometry would
+    # no longer find the sensor in odom_frame_id. Put the frame of the sensor
+    # here only when nothing else in your tree places it.
     #
     # Only the transform uses base_frame_id. The messages on lo_topic name the
-    # scan's own frame as their child_frame_id, so that a consumer can carry
-    # the velocity to the robot through the robot's tree.
+    # scan's own frame as their child_frame_id. Whoever reads them can
+    # therefore carry the velocity over to the robot through the robot's own
+    # tree.
     base_frame_id: "fsm_localisation/sensor"
     lo_frame_id:   "lo"
 
     # --------------------------------------------------------------------------
     # Matcher
     # --------------------------------------------------------------------------
-    # How many rays a scan is matched at.
+    # The number of rays that a scan is matched at.
     #
-    # 0 matches every ray the scan carries: the sensor's own resolution, with
-    # nothing discarded. The first scan to arrive settles the size for the
-    # session, since two scans can only be matched against each other at one
-    # size, and a later scan of a different length is resampled to it.
+    # 0 matches every ray that the scan carries, and is the usual choice. A
+    # sensor that sends 3600 rays is then matched at 3600 rays. The first scan
+    # that arrives settles the number until the node stops, because two scans
+    # can only be matched at one size. A later scan with another number of rays
+    # is resampled to that size.
     #
-    # Any other value reduces every scan to that many rays before matching, and
-    # refuses a scan carrying fewer. Execution time rises faster than the ray
-    # count does, so this is the setting to reach for when a match takes longer
-    # than the sensor takes to produce the next scan. The node says so when
-    # that happens.
+    # Any other number reduces every scan to that many rays before the match,
+    # and the node refuses a scan that carries fewer. With 900, the sensor of
+    # the example is matched at 900 rays.
+    #
+    # Lower the number when a match takes longer than the sensor takes to send
+    # the next scan. The node warns when that happens. The time of a match
+    # rises faster than the number of rays does, so half the rays take less
+    # than half the time.
     size_scan: 0
 
-    # Base angular oversampling, and the maximum it may reach. Larger values buy
-    # accuracy with execution time.
-    min_magnification_size: 0
-    max_magnification_size: 3
-
-    # Greater sensor velocity requires higher values
+    # How long the matcher works on the position at each pass. A match finds
+    # the turn and the position in passes, and each pass moves the position in
+    # a number of small steps that grows with this setting. A sensor that
+    # moves further between two scans needs a higher value, and a higher value
+    # takes more time.
+    #
+    # With 2, the first pass takes 2 steps, and the passes at the finest
+    # setting of the matcher take 8.
     num_iterations: 2
 
-    # Axis-wise and angular radii for generating a new initial estimate when a
-    # match goes badly and a recovery is attempted
+    # How far from its first start a match may start again.
+    #
+    # A match can go wrong, for example when its position leaves the area that
+    # the scan before saw. The matcher then draws a new start at random and
+    # tries again, which is a recovery. The new start lies at most xy_bound
+    # metres from the first start along x and along y, and is turned at most
+    # t_bound radians from it. With the values below, that is up to 0.2 m to
+    # either side and up to 45 degrees either way.
+    #
+    # These two settings do not limit how far a match may move the pose. Only
+    # enforce_translation_bound, at the bottom of this file, does that.
     xy_bound: 0.2
     t_bound:  0.785398163397448
 
-    # Lower values decrease execution time
-    max_counter:    200
+    # How many recoveries one match may make before it gives up. A lower
+    # number makes the slowest matches faster.
     max_recoveries: 10
 
-    # 0 draws the recovery search from hardware entropy, as this algorithm has
-    # always done. Any other value seeds the generator of each executor thread
-    # once, at the first draw on that thread. Any executor thread may run a
-    # match, so which draw a recovery gets depends on the thread schedule. Two
-    # runs over the same input can still differ where a recovery was needed.
+    # The seed of the random starts of a recovery. A match that needs no
+    # recovery draws nothing, so this setting does not change it.
+    #
+    # With 0 the node draws from hardware entropy, as this algorithm has always
+    # done. Any other number seeds the generator of each executor thread once,
+    # at the first draw on that thread.
+    #
+    # A seed does not make two runs repeat exactly. Any executor thread may run
+    # a match, so which draw a recovery gets depends on how the threads were
+    # scheduled. Two runs over the same input can still differ where a
+    # recovery was needed.
     rng_seed: 0
-
-    # How each ray of a scan is matched to the wall it meets.
-    #
-    # "angular" offers each wall only to the rays that can reach it. It returns
-    # the nearest wall in front of every ray whatever shape the room is, and
-    # its execution time rises in step with size_scan.
-    #
-    # "windowed" narrows the search for each ray to the neighbourhood of the
-    # wall the previous ray met. It is what this algorithm shipped with, and it
-    # is kept so that a run can be compared against results published before
-    # "angular" existed. Its execution time rises with the square of size_scan,
-    # and where a room turns back on itself it can return a wall standing
-    # behind the nearest one.
-    ray_search: "angular"
-
-    # Three behaviours carried across from the scan-to-map matcher this package
-    # borrows from. The odometry matcher never had any of them and the recorded
-    # comparisons assume their absence, so all three stay off here. Two of them
-    # are on in the amelioration file. The translation bound is off there too.
-
-    # Once the rotation criterion passes 0.99999, jump straight to the maximum
-    # angular oversampling instead of climbing to it. Fires at most once per
-    # match. Buys time on a match that is already going well.
-    enforce_early_gearup: false
-
-    # The translation stage abandons a candidate whose position has moved more
-    # than xy_bound + 0.01 on either axis from where the stage started, and
-    # treats it as a failure. Keeps a match from wandering, at the cost of
-    # giving up on one that would have come good.
-    enforce_translation_bound: false
-
-    # When every candidate angle fails its trial translation, start a recovery
-    # rather than carry on with the angle of a candidate that failed.
-    recover_on_failed_sift: false
 
     # --------------------------------------------------------------------------
     # Keyframes
     # --------------------------------------------------------------------------
-    # Each scan is matched against the keyframe, a scan kept with the pose it
-    # was taken at, rather than always against the scan before it. A scan
-    # whose match lies at least keyframe_distance metres or keyframe_angle
-    # radians from the keyframe becomes the keyframe. Every scan is still
-    # matched and still yields a pose and an increment.
+    # Which scan each new scan is matched against.
     #
-    # A sensor that moves little between two scans gives the matcher a motion
-    # too small to measure in full, and the shortfall adds up scan after scan.
-    # Matching against an older scan gives it a longer motion to measure, and
-    # a standing sensor keeps one keyframe rather than adding up small false
-    # steps.
+    # A keyframe is an earlier scan that the node keeps, together with the pose
+    # at which it was taken. With keyframes on, each new scan is matched
+    # against the keyframe and not against the scan just before it. Every scan
+    # is still matched, and still gives a pose and a motion since the scan
+    # before. A scan becomes the new keyframe when its match lies at least
+    # keyframe_distance metres from the keyframe, or is turned at least
+    # keyframe_angle radians from it.
     #
-    # With either of them at 0, every scan becomes the keyframe, which is how
-    # this odometry matched before it had keyframes. Both are 0 here, so
-    # keyframes are off. On recorded drives matched at all 3600 rays of the
-    # sensor, keyframes made the large errors worse on two of three drives,
-    # and they did best with a lower size_scan. doc/parameters.md has the
-    # figures.
+    # Keyframes help a sensor that moves little between two scans. Such a
+    # motion is too small for the matcher to measure in full, and what is
+    # missed adds up scan after scan. A match against an older scan has a
+    # longer motion to measure. A sensor that stands still keeps one keyframe,
+    # so small false steps do not add up.
+    #
+    # Both settings are 0 here, so keyframes are off. With either of them at 0,
+    # every scan becomes the keyframe, which is how this odometry matched
+    # before it had keyframes. To switch keyframes on, give both a value above
+    # 0, for example 0.05 for 5 cm and 0.0175 for 1 degree.
+    #
+    # They are off because of a measurement. On recorded drives matched at all
+    # 3600 rays of the sensor, keyframes made the large errors worse on two of
+    # three drives. They did best with a lower size_scan, so lower size_scan
+    # too if you switch them on. doc/parameters.md has the figures.
     keyframe_distance: 0.0
     keyframe_angle:    0.0
 
-    # Each match starts where the scan would lie had it repeated the motion
-    # between the two scans before it, rather than at the keyframe's pose.
-    # That motion is scaled by the time since the scan before over the time
-    # it took, so a scan after dropped scans starts as far on as the sensor
-    # went at the same speed and turning rate. A match that starts at the
-    # keyframe can settle on no motion at all while the sensor has moved, and
-    # a keyframe that is renewed only by its matches then holds that error
-    # until the sensor stops. Off, every match starts at the keyframe's pose,
-    # unless start_from_wheel_odometry is on. Without keyframes that pose is
-    # the pose of the scan before, where version 1.0.0 started each match.
+    # Starts each match at the pose that the previous motion predicts.
     #
-    # The node forgets that motion when a match starts outside the keyframe, as
-    # after a long gap between two scans. It also forgets it at ~/start after a
-    # stop, and when the stamps of the scans jump back. The next match then
-    # starts at the last pose, or at the keyframe's pose when the last pose lies
-    # outside the keyframe too.
+    # On, the node assumes that the sensor went on moving as it did between
+    # the two scans before, and starts the match at the pose which that gives.
+    # For example, a sensor that moved 0.1 m forward between the last two scans
+    # is expected another 0.1 m further forward. The motion is scaled by the
+    # time that has passed, so after two dropped scans the start lies 0.3 m
+    # further on.
+    #
+    # Off, every match starts at the pose of the keyframe, unless
+    # start_from_wheel_odometry is on. Without keyframes, that pose is the pose
+    # of the scan before, which is where version 1.0.0 started each match.
+    #
+    # This setting is of use with keyframes. A match that starts at the
+    # keyframe can settle on no motion at all while the sensor has moved. A
+    # keyframe that is renewed only by its matches then holds that error until
+    # the sensor stops.
+    #
+    # The node forgets the previous motion in three cases. The first is a match
+    # that starts outside the area that the keyframe saw, as after a long gap
+    # between two scans. The second is a call of ~/start after a stop. The
+    # third is a stamp that jumps back. The next match then starts at the last
+    # pose, or at the pose of the keyframe when the last pose lies outside that
+    # area too.
+    #
+    # Set max_speed and max_turn_rate together with this setting.
     start_from_previous_motion: false
 
-    # Each match starts where the wheel odometry's motion since the scan
-    # before puts the scan, in place of the previous motion. The sensor is
-    # placed in odom_frame_id at each scan's stamp through the transform tree,
-    # waiting at most tf_lookup_timeout seconds. A scan the tree cannot place
-    # starts as start_from_previous_motion says, and the node warns at most
-    # once every 10 s. While the tree holds no route between the two frames
-    # at its newest time, such as for a misspelt frame name, a recording
-    # without the sensor's mounting or a wheel odometry that has not started
-    # yet, a scan does not wait. Off, the odometry uses no wheel odometry at
-    # all.
+    # Starts each match at the pose that the wheel odometry predicts.
     #
-    # When that start lies outside the keyframe, as when the wheel odometry
-    # begins anew elsewhere, the scan is matched once more as if this setting
-    # were off, and the node warns at most once every 10 s. A scan whose stamp
-    # is not later than the last matched scan's leaves the wheels out too.
+    # On, the node reads from the transform tree how far the wheel odometry
+    # says the sensor moved since the scan before, and starts the match there.
+    # This start takes the place of the start from the previous motion. Off,
+    # the node uses no wheel odometry at all.
     #
-    # A jump of the wheel odometry that keeps the start inside the keyframe is
-    # not noticed, and the match can settle on a wrong pose. max_speed and
-    # max_turn_rate refuse such a match only while it is faster than the
-    # limits, counted from the last matched scan. That time grows with each
-    # refused scan, so the limits delay the wrong pose and do not prevent it.
+    # odom_frame_id is the frame of the wheel odometry. For each scan, the node
+    # looks up where the sensor is in that frame at the stamp of the scan, and
+    # waits for the answer for tf_lookup_timeout seconds at most.
+    #
+    # A scan that the tree cannot place starts as start_from_previous_motion
+    # says, and the node warns at most once every 10 s. A scan does not wait at
+    # all while the tree holds no route between the two frames at its newest
+    # time. That is the case with a misspelt frame name, with a recording that
+    # lacks the mounting of the sensor, and with a wheel odometry that has not
+    # started yet.
+    #
+    # When the wheel odometry puts the start outside the area that the
+    # keyframe saw, as when the wheel odometry begins anew elsewhere, the scan
+    # is matched once more as if this setting were off. The node warns of that
+    # at most once every 10 s. A scan whose stamp is not later than the stamp
+    # of the last matched scan leaves the wheel odometry out too.
+    #
+    # This setting fails when the wheel odometry jumps and the start stays
+    # inside the area that the keyframe saw. The node does not notice such a
+    # jump, and the match can settle on a wrong pose. max_speed and
+    # max_turn_rate refuse that match only while it is faster than the limits,
+    # counted from the last matched scan. That time grows with each refused
+    # scan, so the limits delay the wrong pose and do not prevent it.
     start_from_wheel_odometry: false
+    odom_frame_id:     "odom"
+    tf_lookup_timeout: 0.1
 
-    # The fastest the sensor can move, in metres per second, and turn, in
-    # radians per second. A match that puts the sensor further from the last
-    # scan, or turns it further, than that over the time between the two
-    # scans' stamps is refused: the scan gets no pose, and the next scan is
-    # matched as if it had not come. A match started from the previous motion
-    # that went wrong once would otherwise pass its wrong motion on to every
-    # match after it. A scan whose stamp is not later than the last matched
-    # scan's has no limit, because the time between the two is not known. 0
-    # sets no limit.
+    # The fastest that the sensor can move, in metres per second, and turn, in
+    # radians per second. 0 sets no limit.
+    #
+    # The node refuses a match that puts the sensor further from the last
+    # matched scan, or turns it further, than these limits allow in the time
+    # between the stamps of the two scans. The refused scan gets no pose, and
+    # the next scan is matched as if the refused one had not come. For example,
+    # with a max_speed of 1.5 and a scan every 0.1 s, a match that moves the
+    # sensor by more than 0.15 m is refused.
+    #
+    # Without these limits, a match that started from the previous motion and
+    # went wrong once passes its wrong motion on to every match after it.
+    #
+    # A scan whose stamp is not later than the stamp of the last matched scan
+    # has no limit, because the time between the two is not known.
     max_speed:     0.0
     max_turn_rate: 0.0
-    odom_frame_id: "odom"
-    tf_lookup_timeout: 0.1
 
     # --------------------------------------------------------------------------
     # Node behaviour
     # --------------------------------------------------------------------------
-    # "reliable" mirrors what ROS 1 did. Sensor drivers commonly publish
-    # "best_effort", and a subscription that does not match its publisher
-    # receives nothing at all.
+    # How the node subscribes to the scans. scan_qos_reliability is "reliable"
+    # or "best_effort", and scan_qos_depth is the length of the queue.
+    # "reliable" is what the ROS 1 version did.
+    #
+    # Check what your sensor driver publishes. Sensor drivers commonly publish
+    # "best_effort", and a "reliable" subscription to such a driver receives
+    # nothing at all. If the node gets no scans, try "best_effort" here.
     scan_qos_reliability: "reliable"
     scan_qos_depth:       1
+
+    # --------------------------------------------------------------------------
+    # Method: best left as it is
+    # --------------------------------------------------------------------------
+    # The settings of the matching method itself. They are the last section of
+    # this file because you should not need to change them. The node works
+    # with them as they are.
+
+    # How finely the matcher resolves the turn between two scans.
+    #
+    # To find the turn, the matcher compares the scan with the scan before at
+    # more directions than the scan has rays. A value of m stands for 2^m times
+    # as many. A match begins at min_magnification_size and climbs one value
+    # at a time, each time the pose stops changing, up to
+    # max_magnification_size. With 0 and 3 and a scan of 360 rays, the turn is
+    # first found to 1 degree, and in the end to an eighth of a degree.
+    #
+    # Larger values give more accuracy and take more time.
+    min_magnification_size: 0
+    max_magnification_size: 3
+
+    # The most passes that a match makes at one value of the magnification
+    # above before it moves on to the next value. A lower number makes the
+    # slowest matches faster.
+    max_counter: 200
+
+    # How the matcher finds the wall that each ray meets in the scan before.
+    #
+    # "angular" offers each wall only to the rays that can reach it. It finds
+    # the nearest wall in front of every ray, whatever shape the room has. Its
+    # time rises in step with size_scan.
+    #
+    # "windowed" looks for the wall of each ray only near the wall that the ray
+    # before it met. It is what this algorithm first shipped with. It is kept
+    # so that a run can be compared with results that were published before
+    # "angular" existed. Its time rises with the square of size_scan, so four
+    # times the rays take sixteen times as long. Where a room turns back on
+    # itself, it can also return a wall that stands behind the nearest one.
+    ray_search: "angular"
+
+    # The three switches below come from the scan-to-map matcher that this
+    # package borrows from. The odometry matcher never had any of them, and the
+    # recorded comparisons were made without them, so all three are off here.
+    # Two of them are on in the amelioration file. The translation bound is
+    # off there too.
+
+    # Jumps straight to max_magnification_size once a match is going well,
+    # instead of climbing to it one value at a time. A match is going well
+    # when the rotation criterion, which is the matcher's measure of how well
+    # the turn fits, passes 0.99999. This happens at most once in a match, and
+    # saves time on that match.
+    enforce_early_gearup: false
+
+    # Stops a match whose position has moved too far. While the matcher works
+    # on the position, it gives up on a try that has moved more than xy_bound
+    # + 0.01 m along x or along y from where that pass started, and counts
+    # the try as failed. With the xy_bound above, that is 0.21 m. This keeps a
+    # match from wandering off, and it also gives up on some matches that
+    # would have come good.
+    enforce_translation_bound: false
+
+    # Starts a recovery when no turn works. The matcher tries each candidate
+    # turn with a short move of the position. When every one of these tries
+    # fails, on is to start a recovery, and off is to carry on with the turn of
+    # a try that failed.
+    recover_on_failed_sift: false

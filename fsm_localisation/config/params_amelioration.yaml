@@ -1,7 +1,8 @@
 #______________________________________________________________________________
-# Amelioration: match a scan against a map and report where the sensor actually
-# was, correcting a pose estimate somebody else produced. A map and a stream of
-# estimates are both needed.
+# Amelioration. Another node, such as AMCL, estimates the pose of the robot.
+# This node takes each such estimate, matches the newest scan against the map,
+# and reports where the sensor really was. It needs both a map and a stream of
+# estimates.
 #
 # Launch it with
 #
@@ -9,14 +10,15 @@
 #     node_name:=fsm_localisation_amelioration \
 #     params:=$(ros2 pkg prefix --share fsm_localisation)/config/params_amelioration.yaml
 #
-# Two nodes of this package can run side by side, one in each mode, by launching
-# the same file twice with a different name and a different parameter file each
-# time. Two nodes may not share a name, and the topics below are prefixed so
-# that the two never publish different message types on one topic.
+# Two nodes of this package can run side by side, one in each mode. Launch the
+# same launch file twice, each time with a different node name and a different
+# parameter file. Two nodes may not share a name. The topics below carry a
+# prefix, so that the two nodes never publish different message types on one
+# topic.
 #
-# The key below is the wildcard rather than a node name, so this file applies
-# whatever the node is called and renaming the node cannot silently drop every
-# setting in it.
+# The key below is the wildcard /** and not a node name. This file therefore
+# applies whatever the node is called, and a node that is renamed does not
+# silently lose every setting in this file.
 #______________________________________________________________________________
 /**:
   ros__parameters:
@@ -24,179 +26,271 @@
     # --------------------------------------------------------------------------
     # Mode
     # --------------------------------------------------------------------------
-    # There is no default: a node that does not know which of the two things it
-    # does has nothing sensible to fall back on, and it refuses to start rather
-    # than guess. The settings of the other mode live in params_odometry.yaml
-    # and are not read here, so nothing in that file can stop this node.
+    # What the node does, which is "odometry" or "amelioration". This setting
+    # has no default. A node without it refuses to start, because it cannot
+    # guess which of the two you want.
+    #
+    # The settings of the other mode are in params_odometry.yaml. A node in
+    # amelioration mode does not read them, so nothing in that file can stop
+    # this node.
     mode: "amelioration"
 
     # --------------------------------------------------------------------------
     # IO topics
     # --------------------------------------------------------------------------
-    # 2d scans of a whole turn or less, centred on the sensor's heading, are
-    # read here. The newest one is held until an estimate asks for it. A scan
-    # on its own causes nothing to happen.
+    # Where the node reads the 2D scans. A scan may cover a whole turn or less,
+    # and it must be centred on the heading of the sensor. The node holds only
+    # the newest scan, and uses it when an estimate arrives. A scan on its own
+    # makes nothing happen.
     scan_topic: "/base_scan"
 
-    # The map to match against. Subscribed with transient local durability and a
-    # depth of one, so a map latched before this node started is delivered on
-    # subscription rather than waited for. A second map replaces the first; a
-    # correction already running finishes against the map it started with.
+    # Where the node reads the map that it matches against. The subscription
+    # has transient local durability and a depth of one. A map that was
+    # published once, before this node started, therefore still arrives. A
+    # second map replaces the first. A correction that is already running
+    # finishes against the map it started with.
     map_topic: "/map"
 
-    # The estimates to correct. Each one arriving is what triggers a correction.
+    # Where the node reads the estimates to correct. Each estimate that arrives
+    # starts one correction.
     pose_estimate_input_topic: "/amcl_pose"
 
-    # Where the corrected estimate is published, carrying the covariance of the
-    # estimate it corrected untouched.
+    # Where the node publishes the corrected estimate. It carries the
+    # covariance of the estimate that it corrected, unchanged.
     pose_estimate_topic: "fsm_localisation_amelioration/pose_estimate"
 
-    # The scan the corrected pose would see, cast from the map along the scan's
-    # own rays. It lies over the scan the sensor did see ray for ray, whatever
-    # the sensor covers. Costs one cast per ray of the scan, per correction,
-    # and nothing in the matching depends on it. Leave empty to publish nothing.
+    # Where the node publishes the scan that the sensor would take at the
+    # corrected pose if the map were the world. The node casts it from the map
+    # along the rays of the real scan, so the two lie on each other ray for
+    # ray, whatever the sensor covers. Shown together with the real scan, it
+    # lets you see how well the corrected pose fits.
+    #
+    # This scan costs one cast for each ray of the scan, at every correction,
+    # and the matching does not depend on it. Leave the name empty to publish
+    # nothing.
     map_scan_topic: "fsm_localisation_amelioration/map_scan"
 
     # --------------------------------------------------------------------------
     # Frames
     # --------------------------------------------------------------------------
-    # The frame the map and every published pose are expressed in. An estimate
-    # naming any other frame is refused rather than assumed to mean this one.
+    # The frame of the map and of every pose that the node publishes. The node
+    # refuses an estimate that names another frame. It does not assume that
+    # such an estimate means this frame.
     global_frame_id: "map"
 
-    # The sensor's own frame. Note that the sensor's frame used for a correction
-    # is read off the scan message rather than from here, so that nothing has to
-    # be told twice what the scan already says.
-    base_frame_id: "base_laser_link"
-
-    # The robot's own frame, which is what an incoming estimate places. The node
-    # works out where the sensor sits on the robot by looking up this frame
-    # against the scan's own, so this transform must exist in the tree or every
-    # correction is refused for want of it.
+    # The frame of the robot itself, which is what an incoming estimate places.
+    # The matcher needs the pose of the sensor, so the node looks up in the
+    # transform tree where the sensor sits on the robot. It looks up this frame
+    # against the frame that the scan names. Without that transform in the
+    # tree, every correction is refused.
     robot_frame_id: "base_footprint"
 
-    # Two frames that exist only to carry this node's answer, so no existing
-    # tree gains a second parent. The first receives the estimate as it arrived,
-    # the second the correction alone; composing the two gives the corrected
-    # robot pose. Frame names carry no leading slash; tf2 rejects one.
+    # How long the node waits, in seconds, for the transform tree to say where
+    # the sensor sits on the robot. After that time the node gives up on this
+    # one correction. The next estimate gets a fresh try.
+    tf_lookup_timeout: 0.1
+
+    # Two frames that only carry the answer of this node, so that no frame of
+    # your own tree gets a second parent. The node publishes these two
+    # transforms:
+    #
+    #   global_frame_id <- estimate_frame_id <- correction_frame_id
+    #
+    # The first transform holds the estimate as it arrived. The second one
+    # holds the correction alone. For example, when the estimate was 5 cm off,
+    # the second transform holds those 5 cm. The two together give the
+    # corrected pose of the robot.
+    #
+    # Write frame names without a leading slash, because tf2 rejects a name
+    # that starts with one.
     estimate_frame_id:   "fsm_localisation_amelioration/estimate"
     correction_frame_id: "fsm_localisation_amelioration/corrected"
+
+    # The frame of the sensor. Amelioration mode does not use this setting. It
+    # reads the frame of the sensor from the scan message, so that nothing has
+    # to be told twice what the scan already says.
+    base_frame_id: "base_laser_link"
 
     # --------------------------------------------------------------------------
     # Map
     # --------------------------------------------------------------------------
-    # Which algorithm casts a ray into the map: "ray_marching", "bresenham" or
-    # "cddt". One is built per map, not three.
+    # How the node casts a ray into the map: "ray_marching", "bresenham" or
+    # "cddt". The node builds one caster for each map, and not all three.
     #
-    # "ray_marching" walks the true line and is the default. "bresenham" walks a
-    # lattice approximation of it, which costs accuracy on a ray meeting a wall
-    # at a shallow angle. "cddt" precomputes a table, which costs time and
-    # memory when a map arrives and quantises the cast heading to half a degree
-    # thereafter, which at thirty metres is worse than a five centimetre map.
+    # "ray_marching" follows the true line of the ray, and is the default.
+    #
+    # "bresenham" follows the line from cell to cell, which only comes close to
+    # the true line. That costs accuracy on a ray that meets a wall at a
+    # shallow angle.
+    #
+    # "cddt" works out a table when a map arrives, which costs time and memory
+    # then. After that it rounds the heading of each cast to half a degree. At
+    # 30 m that is an error of about 13 cm to the side, which is worse than a
+    # map with cells of 5 cm.
     map_scan_method: "ray_marching"
 
-    # A cell at or above this is blocked, on the nought to one hundred scale an
-    # occupancy grid states a cell in. A cell no sensor has ever seen blocks a
-    # ray whatever this is set to: the matcher may not walk into territory the
-    # map says nothing about.
+    # From which value a cell of the map counts as a wall. An occupancy grid
+    # gives each cell a value from 0, which is free, to 100, which is blocked.
+    # A cell at or above this setting is a wall. With 65, a cell of 70 is a
+    # wall and a cell of 50 is free.
+    #
+    # A cell that no sensor has ever seen stops a ray too, whatever this
+    # setting says. The matcher may not walk into a part of the map that says
+    # nothing.
     occupancy_threshold: 65
-
-    # How long to wait for the sensor's placement to appear in the transform
-    # tree before giving up on one correction. Seconds. The next estimate is
-    # tried afresh.
-    tf_lookup_timeout: 0.1
 
     # --------------------------------------------------------------------------
     # Matcher
     # --------------------------------------------------------------------------
-    # How many rays a scan is matched at.
+    # The number of rays that a scan is matched at.
     #
-    # 0 matches every ray the scan carries: the sensor's own resolution, with
-    # nothing discarded. It is settled afresh for every correction, since one
-    # correction is never compared against another.
+    # 0 matches every ray that the scan carries, and is the usual choice. A
+    # sensor that sends 3600 rays is then matched at 3600 rays. The node works
+    # the number out afresh for every correction, because one correction is
+    # never compared with another.
     #
-    # Any other value reduces every scan to that many rays before matching, and
-    # refuses a scan carrying fewer. Execution time rises faster than the ray
-    # count does, so this is the setting to reach for when a correction takes
-    # longer than the interval between estimates. The node says so when that
-    # happens.
+    # Any other number reduces every scan to that many rays before the match,
+    # and the node refuses a scan that carries fewer. With 900, the sensor of
+    # the example is matched at 900 rays.
+    #
+    # Lower the number when a correction takes longer than the time between
+    # two estimates. The node warns when that happens. The time of a match
+    # rises faster than the number of rays does, so half the rays take less
+    # than half the time.
     size_scan: 0
 
-    # Base angular oversampling, and the maximum it may reach. Larger values buy
-    # accuracy with execution time.
-    min_magnification_size: 0
-    max_magnification_size: 3
-
-    # Greater displacement between the estimate and the truth requires higher
-    # values.
+    # How long the matcher works on the position at each pass. A match finds
+    # the turn and the position in passes, and each pass moves the position in
+    # a number of small steps that grows with this setting. An estimate that
+    # lies further from the truth needs a higher value, and a higher value
+    # takes more time.
+    #
+    # With 2, the first pass takes 2 steps, and the passes at the finest
+    # setting of the matcher take 8.
     num_iterations: 2
 
-    # Axis-wise and angular radii for generating a new initial estimate when a
-    # match goes badly and a recovery is attempted. A correction itself may move
-    # further than xy_bound from the estimate, unless enforce_translation_bound
-    # is on.
+    # How far from the estimate a match may start again.
+    #
+    # A match can go wrong, for example when its position runs into a wall of
+    # the map. The matcher then draws a new start at random and tries again,
+    # which is a recovery. The new start lies at most xy_bound metres from the
+    # estimate along x and along y, and is turned at most t_bound radians from
+    # it. With the values below, that is up to 0.2 m to either side and up to
+    # 45 degrees either way.
+    #
+    # These two settings do not limit how far a correction may move the pose.
+    # A correction can end further than xy_bound from the estimate, unless
+    # enforce_translation_bound, at the bottom of this file, is on.
     xy_bound: 0.2
     t_bound:  0.785398163397448
 
-    # Lower values decrease execution time
-    max_counter:    200
+    # How many recoveries one match may make before it gives up. A lower
+    # number makes the slowest corrections faster.
     max_recoveries: 10
 
-    # 0 draws the recovery search from hardware entropy, as this algorithm has
-    # always done. Any other value seeds the generator of each executor thread
-    # once, at the first draw on that thread. Any executor thread may run a
-    # correction, so which draw a recovery gets depends on the thread schedule.
-    # Two corrections of the same input can still differ where a recovery was
-    # needed, down to whether the correction settles or is refused.
+    # The seed of the random starts of a recovery. A match that needs no
+    # recovery draws nothing, so this setting does not change it.
+    #
+    # With 0 the node draws from hardware entropy, as this algorithm has always
+    # done. Any other number seeds the generator of each executor thread once,
+    # at the first draw on that thread.
+    #
+    # A seed does not make two runs repeat exactly. Any executor thread may run
+    # a correction, so which draw a recovery gets depends on how the threads
+    # were scheduled. Two corrections of the same input can still differ where
+    # a recovery was needed. One of them can even settle while the other is
+    # refused.
     rng_seed: 0
-
-    # How each ray of a scan is matched to the wall it meets.
-    #
-    # "angular" offers each wall only to the rays that can reach it. It returns
-    # the nearest wall in front of every ray whatever shape the room is, and
-    # its execution time rises in step with size_scan.
-    #
-    # "windowed" narrows the search for each ray to the neighbourhood of the
-    # wall the previous ray met. It is what this algorithm shipped with, and it
-    # is kept so that a run can be compared against results published before
-    # "angular" existed. Its execution time rises with the square of size_scan,
-    # and where a room turns back on itself it can return a wall standing
-    # behind the nearest one.
-    ray_search: "angular"
-
-    # Three behaviours carried across from the scan-to-map matcher this package
-    # borrows from. All three are unconditional in that matcher. Two are on
-    # here. The translation bound is off, for the reason given at it. All three
-    # are off in the odometry file, where the matcher never had them and the
-    # recorded comparisons assume their absence.
-
-    # Once the rotation criterion passes 0.99999, jump straight to the maximum
-    # angular oversampling instead of climbing to it. Fires at most once per
-    # match. Buys time on a match that is already going well.
-    enforce_early_gearup: true
-
-    # The translation stage abandons a candidate whose position has moved more
-    # than xy_bound + 0.01 on either axis from where the stage started, and
-    # treats it as a failure. It is off here. The rb1 recording gives the
-    # reason, every third frame of it. With the estimate up to 0.25 m and 10
-    # degrees out, the bound refused 510 to 670 of 2223 frames. It also let 17
-    # to 57 wrong answers through. Off, it refused none and let 1 to 49 through.
-    # A wrong answer is more than 0.5 m or 10 degrees from the logged pose. With
-    # the estimate 0.5 m or 1.0 m out, the bound refused most frames. It still
-    # let 269 and 636 wrong answers through, against 460 and 1219 off.
-    enforce_translation_bound: false
-
-    # When every candidate angle fails its trial translation, start a recovery
-    # rather than carry on with the angle of a candidate that failed. Reaches
-    # the recovery path more often, and a correction that needs a recovery can
-    # differ from one run to the next, as rng_seed above says.
-    recover_on_failed_sift: true
 
     # --------------------------------------------------------------------------
     # Node behaviour
     # --------------------------------------------------------------------------
-    # "reliable" mirrors what ROS 1 did. Sensor drivers commonly publish
-    # "best_effort", and a subscription that does not match its publisher
-    # receives nothing at all.
+    # How the node subscribes to the scans. scan_qos_reliability is "reliable"
+    # or "best_effort", and scan_qos_depth is the length of the queue.
+    # "reliable" is what the ROS 1 version did.
+    #
+    # Check what your sensor driver publishes. Sensor drivers commonly publish
+    # "best_effort", and a "reliable" subscription to such a driver receives
+    # nothing at all. If the node gets no scans, try "best_effort" here.
     scan_qos_reliability: "reliable"
     scan_qos_depth:       1
+
+    # --------------------------------------------------------------------------
+    # Method: best left as it is
+    # --------------------------------------------------------------------------
+    # The settings of the matching method itself. They are the last section of
+    # this file because you should not need to change them. The node works
+    # with them as they are.
+
+    # How finely the matcher resolves the turn between two scans.
+    #
+    # To find the turn, the matcher compares the scan with the map at
+    # more directions than the scan has rays. A value of m stands for 2^m times
+    # as many. A match begins at min_magnification_size and climbs one value
+    # at a time, each time the pose stops changing, up to
+    # max_magnification_size. With 0 and 3 and a scan of 360 rays, the turn is
+    # first found to 1 degree, and in the end to an eighth of a degree.
+    #
+    # Larger values give more accuracy and take more time.
+    min_magnification_size: 0
+    max_magnification_size: 3
+
+    # The most passes that a match makes at one value of the magnification
+    # above before it moves on to the next value. A lower number makes the
+    # slowest corrections faster.
+    max_counter: 200
+
+    # How the matcher finds the wall that each ray meets in the map.
+    #
+    # "angular" offers each wall only to the rays that can reach it. It finds
+    # the nearest wall in front of every ray, whatever shape the room has. Its
+    # time rises in step with size_scan.
+    #
+    # "windowed" looks for the wall of each ray only near the wall that the ray
+    # before it met. It is what this algorithm first shipped with. It is kept
+    # so that a run can be compared with results that were published before
+    # "angular" existed. Its time rises with the square of size_scan, so four
+    # times the rays take sixteen times as long. Where a room turns back on
+    # itself, it can also return a wall that stands behind the nearest one.
+    ray_search: "angular"
+
+    # The three switches below come from the scan-to-map matcher that this
+    # package borrows from, where all three are always on. Two of them are on
+    # here. The translation bound is off, and its comment gives the reason.
+    # All three are off in the odometry file, because the odometry matcher
+    # never had them and its recorded comparisons were made without them.
+
+    # Jumps straight to max_magnification_size once a match is going well,
+    # instead of climbing to it one value at a time. A match is going well
+    # when the rotation criterion, which is the matcher's measure of how well
+    # the turn fits, passes 0.99999. This happens at most once in a match, and
+    # saves time on that match.
+    enforce_early_gearup: true
+
+    # Stops a match whose position has moved too far. While the matcher works
+    # on the position, it gives up on a try that has moved more than xy_bound
+    # + 0.01 m along x or along y from where that pass started, and counts
+    # the try as failed. With the xy_bound above, that is 0.21 m.
+    #
+    # It is off here because of a measurement on every third frame of the rb1
+    # recording, which is 2223 frames. A wrong answer is one that lies more
+    # than 0.5 m or 10 degrees from the logged pose.
+    #
+    # With the estimate up to 0.25 m and 10 degrees out, the bound refused 510
+    # to 670 of the 2223 frames, and still let 17 to 57 wrong answers through.
+    # Off, the node refused no frame and let 1 to 49 wrong answers through.
+    #
+    # With the estimate 0.5 m and 1.0 m out, the bound refused most frames. It
+    # let 269 and 636 wrong answers through, against 460 and 1219 with the
+    # bound off.
+    enforce_translation_bound: false
+
+    # Starts a recovery when no turn works. The matcher tries each candidate
+    # turn with a short move of the position. When every one of these tries
+    # fails, on is to start a recovery, and off is to carry on with the turn of
+    # a try that failed.
+    #
+    # On, a correction makes a recovery more often. A correction that needs a
+    # recovery can differ from one run to the next, as the comment on rng_seed
+    # says.
+    recover_on_failed_sift: true
