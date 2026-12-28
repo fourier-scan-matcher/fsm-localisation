@@ -28,7 +28,11 @@ services in something a test can drive a few lines at a time.
 import math
 import time
 
-from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped
+from geometry_msgs.msg import (
+    PoseStamped,
+    PoseWithCovarianceStamped,
+    TransformStamped,
+)
 from nav_msgs.msg import Odometry, Path
 import rclpy
 from rclpy.node import Node
@@ -113,6 +117,19 @@ def build_scan(stamp, pose, size=SCAN_SIZE):
     return scan
 
 
+def planar_transform(stamp, parent, child, pose):
+    """Return where a frame lies in its parent at a stamp."""
+    message = TransformStamped()
+    message.header.stamp.sec, message.header.stamp.nanosec = stamp
+    message.header.frame_id = parent
+    message.child_frame_id = child
+    message.transform.translation.x = pose[0]
+    message.transform.translation.y = pose[1]
+    message.transform.rotation.z = math.sin(pose[2] / 2.0)
+    message.transform.rotation.w = math.cos(pose[2] / 2.0)
+    return message
+
+
 class Harness(Node):
     """Drives the node under test and collects everything it publishes."""
 
@@ -165,6 +182,20 @@ class Harness(Node):
     def publish(self, scan):
         """Send one scan to the node."""
         self.scan_publisher.publish(scan)
+
+    def step_after(self, scan, timeout=SERVICE_TIMEOUT):
+        """
+        Send one scan and return the odometry message it leads to.
+
+        It is None when no odometry comes within the timeout.
+        """
+        answered = len(self.odometry)
+        self.publish(scan)
+        deadline = time.monotonic() + timeout
+        while (len(self.odometry) == answered
+               and time.monotonic() < deadline):
+            rclpy.spin_once(self, timeout_sec=0.01)
+        return self.odometry[-1] if len(self.odometry) > answered else None
 
     def spin(self, seconds=SETTLE):
         """Process callbacks for a while."""

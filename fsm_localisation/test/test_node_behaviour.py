@@ -285,6 +285,34 @@ class TestNodeBehaviour(unittest.TestCase):
         self.assertEqual(subscription.qos_profile.reliability,
                          ReliabilityPolicy.RELIABLE)
 
+    def test_the_velocity_after_an_unusable_scan_spans_both_periods(self):
+        """
+        Count the time of the velocity from the last matched scan.
+
+        The second scan has no valid range, so the displacement at the third
+        one counts from the first, 0.2 s earlier. The velocity has to be that
+        displacement over the same 0.2 s.
+        """
+        self.harness.call('start')
+        self.harness.publish(build_scan(FIRST_STAMP, (3.0, 2.5, 0.0)))
+        self.harness.spin()
+
+        unusable = build_scan(SECOND_STAMP, (3.02, 2.5, 0.0))
+        unusable.ranges = [0.0] * len(unusable.ranges)
+        self.harness.publish(unusable)
+        self.harness.spin()
+        self.harness.clear()
+
+        self.harness.publish(build_scan(THIRD_STAMP, (3.04, 2.5, 0.0)))
+        self.harness.spin()
+
+        self.assertEqual(len(self.harness.odometry), 1)
+        odometry = self.harness.odometry[0]
+        displacement = odometry.pose.pose.position.x
+        self.assertGreater(displacement, 0.0)
+        self.assertAlmostEqual(odometry.twist.twist.linear.x,
+                               displacement / 0.2)
+
     def test_two_scans_sharing_a_stamp_report_no_velocity(self):
         """
         A repeated stamp is ordinary input and must not yield an infinity.

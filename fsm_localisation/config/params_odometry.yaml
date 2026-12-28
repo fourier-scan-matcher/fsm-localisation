@@ -163,6 +163,12 @@
     # until the sensor stops. Off, every match starts at the keyframe's pose,
     # unless start_from_wheel_odometry is on. Without keyframes that pose is
     # the pose of the scan before, where version 1.0.0 started each match.
+    #
+    # The node forgets that motion when a match starts outside the keyframe, as
+    # after a long gap between two scans. It also forgets it at ~/start after a
+    # stop, and when the stamps of the scans jump back. The next match then
+    # starts at the last pose, or at the keyframe's pose when the last pose lies
+    # outside the keyframe too.
     start_from_previous_motion: false
 
     # Each match starts where the wheel odometry's motion since the scan
@@ -175,6 +181,15 @@
     # without the sensor's mounting or a wheel odometry that has not started
     # yet, a scan does not wait. Off, the odometry uses no wheel odometry at
     # all.
+    #
+    # When that start lies outside the keyframe, as when the wheel odometry
+    # begins anew elsewhere, the scan is matched once more as if this setting
+    # were off, and the node warns at most once every 10 s. A scan whose stamp
+    # is not later than the last matched scan's leaves the wheels out too.
+    #
+    # A jump of the wheel odometry that keeps the start inside the keyframe is
+    # not noticed, and the match can settle on a wrong pose. max_speed and
+    # max_turn_rate refuse a jump that is faster than the sensor can move.
     start_from_wheel_odometry: false
 
     # The fastest the sensor can move, in metres per second, and turn, in
@@ -183,7 +198,9 @@
     # scans' stamps is refused: the scan gets no pose, and the next scan is
     # matched as if it had not come. A match started from the previous motion
     # that went wrong once would otherwise pass its wrong motion on to every
-    # match after it. 0 sets no limit.
+    # match after it. A scan whose stamp is not later than the last matched
+    # scan's has no limit, because the time between the two is not known. 0
+    # sets no limit.
     max_speed:     0.0
     max_turn_rate: 0.0
     odom_frame_id: "odom"

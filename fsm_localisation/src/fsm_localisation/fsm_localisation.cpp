@@ -274,14 +274,15 @@ bool Matcher::isPlausible(const Pose& motion, const double elapsed) const
 }
 
 Eigen::Matrix3d Matcher::predictedMotion(
-  const std::optional<double>& stamp) const
+  const std::optional<double>& elapsed) const
 {
-  if (!stamp || !last_stamp_ || !last_increment_duration_ ||
-    *last_increment_duration_ <= 0.0)
-    return last_increment_;
+  if (!last_increment_)
+    return Eigen::Matrix3d::Identity();
 
-  return scaledMotion(last_increment_,
-    (*stamp - *last_stamp_) / *last_increment_duration_);
+  if (!elapsed || !last_increment_duration_)
+    return *last_increment_;
+
+  return scaledMotion(*last_increment_, *elapsed / *last_increment_duration_);
 }
 
 void Matcher::clearTrajectory()
@@ -289,6 +290,12 @@ void Matcher::clearTrajectory()
   trajectory_.clear();
   keyframe_ = accumulated_.inverse() * keyframe_;
   accumulated_ = Eigen::Matrix3d::Identity();
+}
+
+void Matcher::forgetMotion()
+{
+  last_increment_ = std::nullopt;
+  last_increment_duration_ = std::nullopt;
 }
 
 std::expected<MatchResult, MatchError>
@@ -323,39 +330,74 @@ Matcher::process(std::span<const double> ranges,
   const std::vector<std::pair<double, double>> reference_points =
     FSM::Utils::scan2points(reference_scan_, origin);
 
-  const bool from_wheel =
-    parameters_.start_from_wheel_odometry && wheel_motion.has_value();
+  const bool time_restarts = stamp && last_stamp_ && *stamp <= *last_stamp_;
 
-  const Pose start = from_wheel
+  if (time_restarts)
+    forgetMotion();
+
+  const std::optional<double> elapsed = stamp && last_stamp_ && !time_restarts
+    ? std::optional<double>(*stamp - *last_stamp_) : std::nullopt;
+
+  double execution_time = 0.0;
+
+  const auto matchFrom = [&](const Pose& start)
+  {
+    const FSM::MatchOutput output = FSM::Match::fmt(scan, start,
+      reference_points, FSM::DFTUtils::forwardPlan(match_size_),
+      FSM::DFTUtils::inversePlan(match_size_), input_parameters);
+    execution_time += output.op.exec_time;
+    return output;
+  };
+
+  const Pose start_without_wheels = parameters_.start_from_previous_motion
+    ? poseOf(keyframe_.inverse() * accumulated_ * predictedMotion(elapsed))
+    : origin;
+
+  const bool from_wheel = parameters_.start_from_wheel_odometry &&
+    wheel_motion.has_value() && !time_restarts;
+
+  const FSM::MatchOutput first_match = matchFrom(from_wheel
     ? poseOf(keyframe_.inverse() * accumulated_ *
       FSM::Utils::computeTransform(*wheel_motion,
         Eigen::Matrix3d::Identity()))
-    : parameters_.start_from_previous_motion
-    ? poseOf(keyframe_.inverse() * accumulated_ * predictedMotion(stamp))
-    : origin;
+    : start_without_wheels);
 
-  const FSM::MatchOutput match = FSM::Match::fmt(scan, start,
-    reference_points, FSM::DFTUtils::forwardPlan(match_size_),
-    FSM::DFTUtils::inversePlan(match_size_), input_parameters);
+  const bool wheels_left_out =
+    from_wheel && first_match.op.start_outside_reference;
+
+  const FSM::MatchOutput second_match =
+    wheels_left_out ? matchFrom(start_without_wheels) : first_match;
+
+  const bool last_pose_left_out =
+    second_match.op.start_outside_reference && !last_increment_;
+
+  const FSM::MatchOutput match =
+    last_pose_left_out ? matchFrom(origin) : second_match;
 
   if (match.op.start_outside_reference)
+  {
+    forgetMotion();
     return std::unexpected(MatchError::start_outside_reference);
+  }
 
-  const Eigen::Matrix3d previous = accumulated_;
   const bool matched_against_previous = keyframe_is_previous_;
 
   const Eigen::Matrix3d matched =
     FSM::Utils::computeTransform(match.pose, keyframe_);
+  const Eigen::Matrix3d increment = accumulated_.inverse() * matched;
 
-  if (stamp && last_stamp_ &&
-    !isPlausible(poseOf(previous.inverse() * matched), *stamp - *last_stamp_))
+  if (elapsed && !isPlausible(poseOf(increment), *elapsed))
     return std::unexpected(MatchError::implausible_motion);
 
   accumulated_ = matched;
   trajectory_.push_back(accumulatedPose());
-  last_increment_ = previous.inverse() * accumulated_;
-  last_increment_duration_ = stamp && last_stamp_
-    ? std::optional<double>(*stamp - *last_stamp_) : std::nullopt;
+
+  if (!time_restarts && !last_pose_left_out)
+  {
+    last_increment_ = increment;
+    last_increment_duration_ = elapsed;
+  }
+
   last_stamp_ = stamp;
 
   keyframe_is_previous_ =
@@ -369,12 +411,13 @@ Matcher::process(std::span<const double> ranges,
   }
 
   return MatchResult{
-    matched_against_previous ? match.pose : poseOf(last_increment_),
+    matched_against_previous ? match.pose : poseOf(increment),
     accumulatedPose(),
-    match.op.exec_time,
+    execution_time,
     match.op.num_recoveries,
     match.op.rc,
-    match.op.tc};
+    match.op.tc,
+    wheels_left_out};
 }
 
 void Matcher::setInitialPose(const Pose& pose)

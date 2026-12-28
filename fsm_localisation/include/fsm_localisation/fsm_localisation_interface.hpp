@@ -137,6 +137,12 @@ private:
    */
   rclcpp::Duration readTransformTimeout();
 
+  /**
+   * @brief Read a topic's name; refuse to start on one that is empty or that
+   * no topic can have.
+   */
+  std::string readTopic(const std::string& name);
+
   Mode readMode();
   Parameters readParameters(const Mode mode);
 
@@ -153,6 +159,11 @@ private:
   std::optional<tf2::Transform> sensorInWheelOdometry(
     const sensor_msgs::msg::LaserScan& scan);
 
+  /**
+   * @brief Wait for one message on the initial pose topic and take its pose.
+   * One call waits at a time. While it waits, any other call is answered at
+   * once, without success.
+   */
   void setInitialPose(
     const std::shared_ptr<std_srvs::srv::Trigger::Request> request,
     std::shared_ptr<std_srvs::srv::Trigger::Response> response);
@@ -205,7 +216,20 @@ private:
   std::string initial_pose_topic_;
   std::string lo_frame_id_;
 
+  /** @brief In no executor, so that a waiting call takes its own message. */
+  rclcpp::CallbackGroup::SharedPtr initial_pose_group_;
+
+  /** @brief Held by the one call that waits for an initial pose. */
+  std::mutex initial_pose_mutex_;
+
+  /** @brief The stamp of the last scan, whether it was matched or not. */
   rclcpp::Time previous_stamp_{0, 0, RCL_ROS_TIME};
+
+  /**
+   * @brief The stamp of the last matched scan, from which the next
+   * displacement counts.
+   */
+  rclcpp::Time matched_stamp_{0, 0, RCL_ROS_TIME};
 
   std::string odom_frame_id_;
 

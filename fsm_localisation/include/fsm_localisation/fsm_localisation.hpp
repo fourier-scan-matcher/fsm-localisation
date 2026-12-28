@@ -88,7 +88,8 @@ struct Parameters
   /**
    * @brief Odometry only. Start each match from the wheel odometry's motion
    * since the scan before it, where one is given, in place of the previous
-   * motion.
+   * motion. A match that has no result from there is made once more without
+   * the wheel odometry.
    */
   bool start_from_wheel_odometry{false};
 
@@ -130,6 +131,12 @@ struct MatchResult
    * on the last iteration, in metres.
    */
   double translation_criterion{0.0};
+
+  /**
+   * @brief Whether the match that started from the wheel odometry's motion had
+   * no result, so that this one started without it.
+   */
+  bool wheels_left_out{false};
 };
 
 /**
@@ -286,11 +293,26 @@ private:
  * @details Each scan is matched against the keyframe, a scan kept together
  * with the pose it was taken at. A scan whose match lies at least
  * `keyframe_distance` or `keyframe_angle` from the keyframe becomes the
- * keyframe. Both at zero, every scan becomes the keyframe, so each is
- * matched against the scan before it. With `start_from_previous_motion`, a
- * match starts where the scan would lie had it repeated the motion between
- * the two scans before it. With `start_from_wheel_odometry`, a match given
- * the wheel odometry's motion starts where that motion puts the scan.
+ * keyframe. With either of them at zero, every scan becomes the keyframe, so
+ * each is matched against the scan before it. With
+ * `start_from_previous_motion`, a match starts where the scan would lie had it
+ * repeated the motion between the two scans before it. With
+ * `start_from_wheel_odometry`, a match given the wheel odometry's motion starts
+ * where that motion puts the scan. When that start lies outside the keyframe,
+ * the scan is matched once more from where it would have started without the
+ * wheel odometry.
+ * No previous motion is known before the second match, after a match that
+ * started outside the keyframe, and after a call of `forgetMotion`. A match
+ * that asks for it then starts at the last pose. Without that, no scan after a
+ * long gap would ever start inside the keyframe again.
+ * The last pose can lie outside the keyframe too, when its own match ran out
+ * of recoveries there. A scan that finds no start around it is matched from the
+ * keyframe's own pose, which always lies inside. Its motion is not continued,
+ * because it counts from a pose that no match could start at.
+ * A scan whose stamp is not later than that of the last matched scan, as when
+ * a recording begins again, leaves the time between the two unknown. Its match
+ * uses neither motion and no limit, its own motion is not continued, and the
+ * scans after it are timed from it.
  */
 class Matcher
 {
@@ -314,7 +336,8 @@ public:
    * since the scan before, as the wheel odometry measured it; it is used
    * only with `start_from_wheel_odometry`. `stamp` is the scan's time in
    * seconds; with it, a match started from the previous motion scales that
-   * motion by the time since the last scan over the time it took.
+   * motion by the time since the last scan over the time it took. A stamp
+   * that is not later than the last matched scan's restarts the time.
    */
   std::expected<MatchResult, MatchError> process(std::span<const double> ranges,
     const std::optional<Pose>& wheel_motion = std::nullopt,
@@ -326,6 +349,12 @@ public:
    * scan still produces an increment.
    */
   void clearTrajectory();
+
+  /**
+   * @brief Forget the previous motion, for when the sensor may have moved
+   * otherwise since. The next match that asks for it starts at the last pose.
+   */
+  void forgetMotion();
 
   /**
    * @brief Place the accumulated pose at an arbitrary starting point.
@@ -348,10 +377,11 @@ public:
 
 private:
   /**
-   * @brief The last increment, scaled by the time since the last scan over
-   * the time it took; the last increment as it is without both times.
+   * @brief The last increment, scaled by `elapsed`, the time since the last
+   * scan, over the time it took; the last increment as it is without both
+   * times, and no motion when the last increment is not known.
    */
-  Eigen::Matrix3d predictedMotion(const std::optional<double>& stamp) const;
+  Eigen::Matrix3d predictedMotion(const std::optional<double>& elapsed) const;
 
   /**
    * @brief Whether a motion over `elapsed` seconds keeps within `max_speed`
@@ -373,10 +403,13 @@ private:
   /** @brief Whether the keyframe is the scan before the next one. */
   bool keyframe_is_previous_{true};
 
-  /** @brief The motion from the scan before the last one to the last one. */
-  Eigen::Matrix3d last_increment_{Eigen::Matrix3d::Identity()};
+  /**
+   * @brief The motion from the scan before the last one to the last one, when
+   * it is known.
+   */
+  std::optional<Eigen::Matrix3d> last_increment_;
 
-  /** @brief The stamp of the last scan, when it carried one. */
+  /** @brief The stamp of the last matched scan, when it carried one. */
   std::optional<double> last_stamp_;
 
   /** @brief The time `last_increment_` took, when both scans had stamps. */

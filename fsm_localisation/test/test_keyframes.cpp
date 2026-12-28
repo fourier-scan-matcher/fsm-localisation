@@ -22,10 +22,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <expected>
 #include <fstream>
+#include <optional>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "fsm_localisation/fsm_localisation.hpp"
@@ -42,6 +45,14 @@ const double kPositionTolerance = 0.01;
 const double kScanPeriod = 0.1;
 
 const double kFarOutsideTheFixture = 1000.0;
+
+const double kLongPause = 2000.0;
+
+const double kStampBeforeTheJump = 100.0;
+
+const std::size_t kNicheRays = 360;
+const double kNicheRange = 0.5;
+const double kOpenRange = 3.0;
 
 std::string fixture(const std::string& name)
 {
@@ -296,6 +307,169 @@ TEST(Keyframes, StartingFromThePreviousMotionScalesItByTheTimeSinceTheLastScan)
 }
 
 /**
+ * @brief A scan whose stamp is not later than the last matched scan's gets a
+ * pose, and so do the scans after it, with each setting that uses the stamps.
+ * The stamps jump back by 100 s after three scans. The fixture moves and turns
+ * well below the limits, and the expected pose is its truth.
+ */
+TEST(Keyframes, AStampThatJumpsBackDoesNotStopTheOdometry)
+{
+  const auto scans = readScans("pure_translation_scans.csv");
+  const auto truth = readTruth("pure_translation_truth.csv");
+  const std::vector<double> stamps{
+    kStampBeforeTheJump, kStampBeforeTheJump + kScanPeriod,
+    kStampBeforeTheJump + 2.0 * kScanPeriod, 0.0, kScanPeriod,
+    2.0 * kScanPeriod};
+
+  fsm_localisation::Parameters speed = keyframeParameters(0.0, 0.0);
+  speed.max_speed = 1.0;
+  fsm_localisation::Parameters turn_rate = keyframeParameters(0.0, 0.0);
+  turn_rate.max_turn_rate = 1.0;
+
+  for (const auto& [setting, parameters] : {
+      std::pair<std::string, fsm_localisation::Parameters>{"max_speed", speed},
+      {"max_turn_rate", turn_rate},
+      {"start_from_previous_motion", predictedParameters(0.0, 0.0)}})
+  {
+    SCOPED_TRACE(setting);
+    fsm_localisation::Matcher matcher(parameters);
+    static_cast<void>(
+      matcher.process(scans.front(), std::nullopt, stamps.front()));
+
+    for (std::size_t s = 1; s < stamps.size(); s++)
+      EXPECT_TRUE(
+        matcher.process(scans.at(s), std::nullopt, stamps[s]).has_value())
+        << "scan " << s;
+
+    const fsm_localisation::Pose found = matcher.accumulatedPose();
+    const fsm_localisation::Pose expected =
+      relative(truth.front(), truth.at(stamps.size() - 1));
+    EXPECT_NEAR(found.x, expected.x, kPositionTolerance);
+    EXPECT_NEAR(found.y, expected.y, kPositionTolerance);
+  }
+}
+
+/**
+ * @brief Two scans with one stamp both get a pose, and so do the scans after
+ * them, with a speed limit and with the start from the previous motion.
+ * No time lies between the two, so their motion has no speed to be limited or
+ * continued. The expected pose is the truth of the fixture, whose other scans
+ * move at 0.5 m/s, under the limit of 1 m/s.
+ */
+TEST(Keyframes, TwoScansWithOneStampDoNotStopTheOdometry)
+{
+  const auto scans = readScans("pure_translation_scans.csv");
+  const auto truth = readTruth("pure_translation_truth.csv");
+  const std::vector<double> stamps{0.0, 0.0, kScanPeriod, 2.0 * kScanPeriod};
+
+  fsm_localisation::Parameters speed = keyframeParameters(0.0, 0.0);
+  speed.max_speed = 1.0;
+
+  for (const auto& [setting, parameters] : {
+      std::pair<std::string, fsm_localisation::Parameters>{"max_speed", speed},
+      {"start_from_previous_motion", predictedParameters(0.0, 0.0)}})
+  {
+    SCOPED_TRACE(setting);
+    fsm_localisation::Matcher matcher(parameters);
+    static_cast<void>(
+      matcher.process(scans.front(), std::nullopt, stamps.front()));
+
+    for (std::size_t s = 1; s < stamps.size(); s++)
+      EXPECT_TRUE(
+        matcher.process(scans.at(s), std::nullopt, stamps[s]).has_value())
+        << "scan " << s;
+
+    const fsm_localisation::Pose found = matcher.accumulatedPose();
+    const fsm_localisation::Pose expected =
+      relative(truth.front(), truth.at(stamps.size() - 1));
+    EXPECT_NEAR(found.x, expected.x, kPositionTolerance);
+    EXPECT_NEAR(found.y, expected.y, kPositionTolerance);
+  }
+}
+
+/**
+ * @brief The match at a stamp that jumps back, and the match after it, start
+ * from rest.
+ * The expected poses are those of a matcher that never starts from the
+ * previous motion. The last scan shows that the two do differ once the motion
+ * after the jump is known.
+ */
+TEST(Keyframes, AStampThatJumpsBackLeavesThePreviousMotionOut)
+{
+  const auto scans = readScans("pure_translation_scans.csv");
+  const std::vector<double> stamps{kStampBeforeTheJump,
+    kStampBeforeTheJump + kScanPeriod, 0.0, kScanPeriod, 2.0 * kScanPeriod};
+
+  fsm_localisation::Matcher predicted(predictedParameters(0.0, 0.0));
+  fsm_localisation::Matcher unpredicted(keyframeParameters(0.0, 0.0));
+  for (std::size_t s = 0; s + 1 < stamps.size(); s++)
+  {
+    static_cast<void>(
+      predicted.process(scans.at(s), std::nullopt, stamps[s]));
+    static_cast<void>(
+      unpredicted.process(scans.at(s), std::nullopt, stamps[s]));
+    SCOPED_TRACE(s);
+    expectSamePose(predicted.accumulatedPose(), unpredicted.accumulatedPose());
+  }
+
+  static_cast<void>(
+    predicted.process(scans.at(4), std::nullopt, stamps.back()));
+  static_cast<void>(
+    unpredicted.process(scans.at(4), std::nullopt, stamps.back()));
+  EXPECT_NE(predicted.accumulatedPose().x, unpredicted.accumulatedPose().x);
+}
+
+/**
+ * @brief The match at a stamp that jumps back does not start from the motion
+ * of the wheels, because the wheel odometry may have begun anew with the
+ * stamps.
+ * The expected pose is that of a matcher that is given no wheel motion.
+ */
+TEST(Keyframes, AStampThatJumpsBackLeavesTheWheelsOut)
+{
+  const auto scans = readScans("pure_translation_scans.csv");
+  const fsm_localisation::Pose wrong_motion{0.5, 0.3, 0.2};
+
+  fsm_localisation::Parameters parameters = keyframeParameters(0.0, 0.0);
+  parameters.start_from_wheel_odometry = true;
+  fsm_localisation::Matcher wheeled(parameters);
+  fsm_localisation::Matcher unwheeled(parameters);
+
+  static_cast<void>(
+    wheeled.process(scans.at(0), std::nullopt, kStampBeforeTheJump));
+  static_cast<void>(
+    unwheeled.process(scans.at(0), std::nullopt, kStampBeforeTheJump));
+
+  EXPECT_TRUE(wheeled.process(scans.at(1), wrong_motion, 0.0).has_value());
+  EXPECT_TRUE(unwheeled.process(scans.at(1), std::nullopt, 0.0).has_value());
+
+  expectSamePose(wheeled.accumulatedPose(), unwheeled.accumulatedPose());
+}
+
+/**
+ * @brief After a stamp that jumps back, the time and the speed limit count
+ * from that stamp.
+ * The fixture's scans lie 5 cm apart. Given 10 ms after the jump the last one
+ * moves at 5 m/s, over the limit of 1 m/s.
+ */
+TEST(Keyframes, TheSpeedLimitHoldsAgainAfterAStampThatJumpsBack)
+{
+  const auto scans = readScans("pure_translation_scans.csv");
+
+  fsm_localisation::Parameters parameters = keyframeParameters(0.0, 0.0);
+  parameters.max_speed = 1.0;
+  fsm_localisation::Matcher limited(parameters);
+
+  static_cast<void>(
+    limited.process(scans.at(0), std::nullopt, kStampBeforeTheJump));
+  EXPECT_TRUE(limited.process(scans.at(1), std::nullopt, 0.0).has_value());
+
+  const auto refused = limited.process(scans.at(2), std::nullopt, 0.01);
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error(), fsm_localisation::MatchError::implausible_motion);
+}
+
+/**
  * @brief A match whose motion since the last scan is faster than max_speed is
  * refused and leaves the trajectory as it was, and the next scan is matched
  * as if the refused one had never come.
@@ -447,33 +621,162 @@ TEST(Keyframes, StartingFromTheWheelOdometryFollowsAFarKeyframe)
 
 /**
  * @brief A match that starts far outside the outline of the keyframe is
- * refused and leaves the trajectory as it was, and the next scan is matched
- * as if the refused one had never come.
- * The wheel motion given for the refused scan is far longer than the room of
- * the fixture, and that for the next scan is the truth.
+ * refused and leaves the trajectory as it was, and the next match starts from
+ * the last pose.
+ * The refused scan comes 2000 s after a motion of 0.5 m/s, so its start lies
+ * a kilometre outside the room of the fixture. The expected last pose is that
+ * of a matcher that never starts from the previous motion.
  */
 TEST(Keyframes, AMatchStartedOutsideTheKeyframeIsRefused)
 {
   const auto scans = readScans("pure_translation_scans.csv");
-  const auto truth = readTruth("pure_translation_truth.csv");
 
-  fsm_localisation::Parameters parameters = keyframeParameters(1.0, 1.0);
-  parameters.start_from_wheel_odometry = true;
-  fsm_localisation::Matcher wheeled(parameters);
-  static_cast<void>(wheeled.process(scans.at(0)));
+  fsm_localisation::Matcher predicted(predictedParameters(0.0, 0.0));
+  static_cast<void>(predicted.process(scans.at(0), std::nullopt, 0.0));
+  static_cast<void>(
+    predicted.process(scans.at(1), std::nullopt, kScanPeriod));
+  const fsm_localisation::Pose before = predicted.accumulatedPose();
 
-  const auto refused = wheeled.process(scans.at(1),
-    fsm_localisation::Pose{kFarOutsideTheFixture, 0.0, 0.0});
+  const auto refused =
+    predicted.process(scans.at(2), std::nullopt, kLongPause);
   ASSERT_FALSE(refused.has_value());
   EXPECT_EQ(refused.error(),
     fsm_localisation::MatchError::start_outside_reference);
-  expectSamePose(wheeled.accumulatedPose(), fsm_localisation::Pose{});
+  expectSamePose(predicted.accumulatedPose(), before);
 
-  const fsm_localisation::Pose expected = relative(truth.at(0), truth.at(2));
-  const auto accepted = wheeled.process(scans.at(2), expected);
+  const auto accepted =
+    predicted.process(scans.at(3), std::nullopt, kLongPause + kScanPeriod);
   ASSERT_TRUE(accepted.has_value());
-  EXPECT_NEAR(accepted->accumulated.x, expected.x, kPositionTolerance);
-  EXPECT_NEAR(accepted->accumulated.y, expected.y, kPositionTolerance);
+
+  fsm_localisation::Matcher unpredicted(keyframeParameters(0.0, 0.0));
+  expectSamePose(accepted->accumulated,
+    fedThrough(unpredicted, scans, {0, 1, 3}));
+}
+
+/**
+ * @brief When the last pose lies outside the keyframe, so that no match can
+ * start there, one scan is lost and the scans after it get poses.
+ * The keyframe sees walls 0.5 m away on all sides. The next scan sees 3 m on
+ * one side, and its match ends outside those walls. With both bounds at zero
+ * no start is drawn at random. The later scans equal the keyframe, so their
+ * expected pose is that of the keyframe. The second of them comes after a gap,
+ * over which the motion back to the keyframe would lead out of it again.
+ */
+TEST(Keyframes, ALastPoseOutsideTheKeyframeDoesNotStopTheOdometry)
+{
+  const std::vector<double> niche(kNicheRays, kNicheRange);
+  std::vector<double> opened(kNicheRays, kNicheRange + 0.1);
+  std::fill(opened.begin() + kNicheRays / 2, opened.end(), kOpenRange);
+
+  fsm_localisation::Parameters parameters = predictedParameters(10.0, 10.0);
+  parameters.xy_bound = 0.0;
+  parameters.t_bound = 0.0;
+  fsm_localisation::Matcher matcher(parameters);
+  static_cast<void>(matcher.process(niche, std::nullopt, 0.0));
+
+  ASSERT_TRUE(matcher.process(opened, std::nullopt, kScanPeriod).has_value());
+  const fsm_localisation::Pose outside = matcher.accumulatedPose();
+  ASSERT_GT(std::hypot(outside.x, outside.y), kNicheRange);
+
+  EXPECT_FALSE(
+    matcher.process(niche, std::nullopt, 2.0 * kScanPeriod).has_value());
+
+  for (const double periods : {3.0, 5.0, 6.0})
+  {
+    SCOPED_TRACE(periods);
+    ASSERT_TRUE(
+      matcher.process(niche, std::nullopt, periods * kScanPeriod).has_value());
+    const fsm_localisation::Pose found = matcher.accumulatedPose();
+    EXPECT_NEAR(found.x, 0.0, kPositionTolerance);
+    EXPECT_NEAR(found.y, 0.0, kPositionTolerance);
+  }
+}
+
+/**
+ * @brief After the previous motion is forgotten, the next match starts from
+ * the last pose.
+ * The expected pose is that of a matcher that never starts from the previous
+ * motion.
+ */
+TEST(Keyframes, AForgottenMotionIsNotContinued)
+{
+  const auto scans = readScans("pure_translation_scans.csv");
+
+  fsm_localisation::Matcher predicted(predictedParameters(0.0, 0.0));
+  static_cast<void>(predicted.process(scans.at(0), std::nullopt, 0.0));
+  static_cast<void>(
+    predicted.process(scans.at(1), std::nullopt, kScanPeriod));
+  predicted.forgetMotion();
+  EXPECT_TRUE(
+    predicted.process(scans.at(2), std::nullopt, kLongPause).has_value());
+
+  fsm_localisation::Matcher unpredicted(keyframeParameters(0.0, 0.0));
+  expectSamePose(predicted.accumulatedPose(),
+    fedThrough(unpredicted, scans, {0, 1, 2}));
+}
+
+/**
+ * @brief A scan whose match has no result from the wheel odometry's motion is
+ * matched once more without it, and the result says so. The next match starts
+ * from the wheels again.
+ * The wheel motion given for the second scan is far longer than the room of
+ * the fixture, and that for the third is the truth. The expected poses are
+ * those of a matcher that is given no wheel motion for the second scan.
+ */
+TEST(Keyframes, AWheelStartOutsideTheKeyframeIsMatchedWithoutTheWheels)
+{
+  const auto scans = readScans("pure_translation_scans.csv");
+  const auto truth = readTruth("pure_translation_truth.csv");
+  const fsm_localisation::Pose jump{kFarOutsideTheFixture, 0.0, 0.0};
+  const fsm_localisation::Pose step = relative(truth.at(1), truth.at(2));
+
+  fsm_localisation::Parameters parameters = keyframeParameters(0.0, 0.0);
+  parameters.start_from_wheel_odometry = true;
+  fsm_localisation::Matcher jumping(parameters);
+  fsm_localisation::Matcher steady(parameters);
+  static_cast<void>(jumping.process(scans.at(0)));
+  static_cast<void>(steady.process(scans.at(0)));
+
+  const auto at_the_jump = jumping.process(scans.at(1), jump);
+  const auto without_wheels = steady.process(scans.at(1));
+  ASSERT_TRUE(at_the_jump.has_value());
+  ASSERT_TRUE(without_wheels.has_value());
+  expectSamePose(at_the_jump->accumulated, without_wheels->accumulated);
+  EXPECT_TRUE(at_the_jump->wheels_left_out);
+  EXPECT_FALSE(without_wheels->wheels_left_out);
+
+  const auto after_the_jump = jumping.process(scans.at(2), step);
+  const auto with_wheels = steady.process(scans.at(2), step);
+  ASSERT_TRUE(after_the_jump.has_value());
+  ASSERT_TRUE(with_wheels.has_value());
+  expectSamePose(after_the_jump->accumulated, with_wheels->accumulated);
+  EXPECT_FALSE(after_the_jump->wheels_left_out);
+}
+
+/**
+ * @brief When neither the wheels nor the previous motion lead to a start
+ * inside the keyframe the scan is refused, and the next scan is matched.
+ * The wheels go on jumping, and the pause makes the previous motion as long.
+ */
+TEST(Keyframes, AScanThatNeitherStartReachesIsRefusedOnce)
+{
+  const auto scans = readScans("pure_translation_scans.csv");
+  const fsm_localisation::Pose jump{kFarOutsideTheFixture, 0.0, 0.0};
+
+  fsm_localisation::Parameters parameters = predictedParameters(0.0, 0.0);
+  parameters.start_from_wheel_odometry = true;
+  fsm_localisation::Matcher matcher(parameters);
+  static_cast<void>(matcher.process(scans.at(0), std::nullopt, 0.0));
+  static_cast<void>(
+    matcher.process(scans.at(1), std::nullopt, kScanPeriod));
+
+  const auto refused = matcher.process(scans.at(2), jump, kLongPause);
+  ASSERT_FALSE(refused.has_value());
+  EXPECT_EQ(refused.error(),
+    fsm_localisation::MatchError::start_outside_reference);
+
+  EXPECT_TRUE(
+    matcher.process(scans.at(3), jump, kLongPause + kScanPeriod).has_value());
 }
 
 /**

@@ -115,10 +115,16 @@ class TestInitialPose(unittest.TestCase):
         topic is not latched, so a pose published beforehand is long gone by
         the time anybody is listening for it.
         """
+        return self.answer_of(self.ask(), message)
+
+    def ask(self):
+        """Call set_initial_pose and return the answer that is to come."""
         client = self.harness.service_clients['set_initial_pose']
         self.assertTrue(client.wait_for_service(timeout_sec=SERVICE_TIMEOUT))
+        return client.call_async(Trigger.Request())
 
-        future = client.call_async(Trigger.Request())
+    def answer_of(self, future, message):
+        """Keep offering a pose until a call answers, and return the answer."""
         deadline = time.monotonic() + SERVICE_TIMEOUT
 
         while not future.done() and time.monotonic() < deadline:
@@ -173,6 +179,31 @@ class TestInitialPose(unittest.TestCase):
         response = self.offer(message)
 
         self.assertTrue(response.success, response.message)
+
+    def test_a_second_call_is_answered_at_once_while_one_waits(self):
+        """
+        Refuse a second call while one waits, and still serve the first one.
+
+        A call waits for as long as it takes. When every one of them waited,
+        they could hold all the threads of the node. The wait must not add a
+        second node to the graph either.
+        """
+        nodes = sorted(self.harness.get_node_names())
+        waiting = self.ask()
+        self.harness.spin(1.0)
+        self.assertFalse(waiting.done())
+
+        refused = self.ask()
+        self.harness.spin(1.0)
+        self.assertTrue(refused.done(), 'the second call waits as well')
+        self.assertFalse(refused.result().success)
+        self.assertIn('already', refused.result().message)
+        self.assertEqual(sorted(self.harness.get_node_names()), nodes)
+
+        message = PoseWithCovarianceStamped()
+        message.pose.pose.orientation.w = 1.0
+        served = self.answer_of(waiting, message)
+        self.assertTrue(served.success, served.message)
 
 
 @launch_testing.post_shutdown_test()

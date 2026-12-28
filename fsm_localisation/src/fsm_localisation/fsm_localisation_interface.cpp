@@ -25,6 +25,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstdint>
+#include <exception>
 #include <expected>
 #include <format>
 #include <optional>
@@ -34,6 +35,7 @@
 #include <vector>
 
 #include <geometry_msgs/msg/transform_stamped.hpp>
+#include <rclcpp/expand_topic_or_service_name.hpp>
 #include <rclcpp/wait_for_message.hpp>
 #include <tf2/LinearMath/Matrix3x3.hpp>
 #include <tf2/LinearMath/Quaternion.hpp>
@@ -322,7 +324,7 @@ Interface::Interface(const rclcpp::NodeOptions& options)
   base_frame_id_ = get_parameter("base_frame_id").as_string();
 
   scan_subscription_ = create_subscription<sensor_msgs::msg::LaserScan>(
-    get_parameter("scan_topic").as_string(),
+    readTopic("scan_topic"),
     scanQos(get_parameter("scan_qos_reliability").as_string(),
       static_cast<int>(get_parameter("scan_qos_depth").as_int())),
     [this](sensor_msgs::msg::LaserScan::ConstSharedPtr scan)
@@ -365,14 +367,11 @@ void Interface::clearTrajectory(
 {
   RCLCPP_INFO(get_logger(), "Clearing trajectory ...");
 
-  const bool was_locked = locked_;
-  locked_ = true;
   {
     const std::lock_guard<std::mutex> lock(matcher_mutex_);
     matcher_->clearTrajectory();
     path_.poses.clear();
   }
-  locked_ = was_locked;
 
   response->success = true;
   response->message = "estimated trajectory cleared";
@@ -908,6 +907,35 @@ geometry_msgs::msg::Pose Interface::retypePose(const Pose& pose) const
   return message;
 }
 
+std::string Interface::readTopic(const std::string& name)
+{
+  const std::string topic = get_parameter(name).as_string();
+  std::string reason;
+
+  try
+  {
+    rclcpp::expand_topic_or_service_name(topic, get_name(), get_namespace());
+  }
+  catch (const rclcpp::exceptions::NameValidationError& error)
+  {
+    reason = error.error_msg;
+  }
+  catch (const std::exception&)
+  {
+    reason = "it cannot be expanded to a full name";
+  }
+
+  if (!reason.empty())
+  {
+    const std::string problem =
+      name + " must name a topic, got \"" + topic + "\": " + reason;
+    RCLCPP_FATAL(get_logger(), "Refusing to start: %s", problem.c_str());
+    throw std::invalid_argument(problem);
+  }
+
+  return topic;
+}
+
 rclcpp::Duration Interface::readTransformTimeout()
 {
   const double timeout = get_parameter("tf_lookup_timeout").as_double();
@@ -1000,12 +1028,18 @@ void Interface::scanCallback(sensor_msgs::msg::LaserScan::ConstSharedPtr scan)
         "every new start around it was outside too; this scan is not used");
     }
 
+    if (result.error() == MatchError::no_reference_yet)
+      matched_stamp_ = stamp;
+
     previous_stamp_ = stamp;
     return;
   }
 
-  const double interval = (stamp - previous_stamp_).seconds();
+  const double scan_interval = (stamp - previous_stamp_).seconds();
   previous_stamp_ = stamp;
+
+  const double interval = (stamp - matched_stamp_).seconds();
+  matched_stamp_ = stamp;
 
   RCLCPP_INFO(get_logger(),
     "FSM executed in %.1f ms, rotation criterion %.6f, "
@@ -1013,13 +1047,13 @@ void Interface::scanCallback(sensor_msgs::msg::LaserScan::ConstSharedPtr scan)
     1000.0 * result->execution_time, result->rotation_criterion,
     result->translation_criterion);
 
-  if (result->execution_time > interval)
+  if (scan_interval > 0.0 && result->execution_time > scan_interval)
   {
     RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), kSlowInterval,
       "A match takes %.0f ms but scans arrive every %.0f ms, so scans are "
       "being dropped. Matching is at %zu rays; setting size_scan below that "
       "matches fewer and takes less time over it.",
-      1000.0 * result->execution_time, 1000.0 * interval,
+      1000.0 * result->execution_time, 1000.0 * scan_interval,
       matcher_->matchSize());
   }
 
@@ -1028,6 +1062,14 @@ void Interface::scanCallback(sensor_msgs::msg::LaserScan::ConstSharedPtr scan)
     RCLCPP_WARN(get_logger(),
       "Match needed %u recovery attempts; this scan pair is not reproducible "
       "across builds", result->num_recoveries);
+  }
+
+  if (result->wheels_left_out)
+  {
+    RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), kSlowInterval,
+      "A match that started from the motion of the wheel odometry had no "
+      "result, because that start lies outside the scan that it is matched "
+      "against. This scan was matched without the wheel odometry instead");
   }
 
   publishTransform(*result, stamp);
@@ -1068,17 +1110,40 @@ std::optional<tf2::Transform> Interface::sensorInWheelOdometry(
     tf2::Vector3(translation.x, translation.y, translation.z));
 }
 
+/**
+ * @details The subscription belongs to this node and lives as long as the
+ * call. Its callback group is in no executor, so nobody but this call takes
+ * the message.
+ */
 void Interface::setInitialPose(
   const std::shared_ptr<std_srvs::srv::Trigger::Request>,
   std::shared_ptr<std_srvs::srv::Trigger::Response> response)
 {
+  const std::unique_lock<std::mutex> only_call(initial_pose_mutex_,
+    std::try_to_lock);
+
+  if (!only_call.owns_lock())
+  {
+    response->success = false;
+    response->message =
+      "a call is already waiting for a message on " + initial_pose_topic_;
+    RCLCPP_ERROR(get_logger(), "%s", response->message.c_str());
+    return;
+  }
+
+  rclcpp::SubscriptionOptions options;
+  options.callback_group = initial_pose_group_;
+
+  const auto subscription =
+    create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>(
+      initial_pose_topic_, rclcpp::SystemDefaultsQoS(),
+      [](geometry_msgs::msg::PoseWithCovarianceStamped::ConstSharedPtr) {},
+      options);
+
   geometry_msgs::msg::PoseWithCovarianceStamped message;
 
-  const auto listener = std::make_shared<rclcpp::Node>(
-    std::string(get_name()) + "_initial_pose_listener");
-
-  const bool arrived =
-    rclcpp::wait_for_message(message, listener, initial_pose_topic_);
+  const bool arrived = rclcpp::wait_for_message(message, subscription,
+    get_node_base_interface()->get_context());
 
   if (!arrived)
   {
@@ -1126,6 +1191,11 @@ void Interface::setInitialPose(
     pose.x, pose.y, pose.t);
 }
 
+/**
+ * @details The transform listener comes last. When anything after it threw, it
+ * would be destroyed right after it was made, and `tf2_ros` 0.45.10 can hang
+ * there.
+ */
 void Interface::setUpAmelioration(const Parameters& parameters)
 {
   const std::optional<CastingMethod> method =
@@ -1144,30 +1214,16 @@ void Interface::setUpAmelioration(const Parameters& parameters)
 
   transform_timeout_ = readTransformTimeout();
 
-  const std::string map_topic = get_parameter("map_topic").as_string();
-  const std::string estimate_topic =
-    get_parameter("pose_estimate_input_topic").as_string();
-  const std::string corrected_topic =
-    get_parameter("pose_estimate_topic").as_string();
-
-  for (const auto& [name, value] : {
-      std::pair<std::string, std::string>{"map_topic", map_topic},
-      {"pose_estimate_input_topic", estimate_topic},
-      {"pose_estimate_topic", corrected_topic},
-      {"scan_topic", get_parameter("scan_topic").as_string()}})
-  {
-    if (value.empty())
-    {
-      const std::string problem = name + " must name a topic";
-      RCLCPP_FATAL(get_logger(), "Refusing to start: %s", problem.c_str());
-      throw std::invalid_argument(problem);
-    }
-  }
+  const std::string map_topic = readTopic("map_topic");
+  const std::string estimate_topic = readTopic("pose_estimate_input_topic");
+  const std::string corrected_topic = readTopic("pose_estimate_topic");
 
   robot_frame_id_ = get_parameter("robot_frame_id").as_string();
   estimate_frame_id_ = get_parameter("estimate_frame_id").as_string();
   correction_frame_id_ = get_parameter("correction_frame_id").as_string();
-  map_scan_topic_ = get_parameter("map_scan_topic").as_string();
+
+  if (!get_parameter("map_scan_topic").as_string().empty())
+    map_scan_topic_ = readTopic("map_scan_topic");
 
   for (const auto& [name, value] : {
       std::pair<std::string, std::string>{"global_frame_id", global_frame_id_},
@@ -1183,10 +1239,6 @@ void Interface::setUpAmelioration(const Parameters& parameters)
       throw std::invalid_argument(problem);
     }
   }
-
-  transform_buffer_ = std::make_unique<tf2_ros::Buffer>(get_clock());
-  transform_listener_ =
-    std::make_shared<tf2_ros::TransformListener>(*transform_buffer_, this);
 
   corrected_pose_publisher_ =
     create_publisher<geometry_msgs::msg::PoseWithCovarianceStamped>(
@@ -1218,43 +1270,38 @@ void Interface::setUpAmelioration(const Parameters& parameters)
     std::bind(&Interface::correctOnce, this, std::placeholders::_1,
       std::placeholders::_2),
     rclcpp::ServicesQoS(), service_group_);
+
+  transform_buffer_ = std::make_unique<tf2_ros::Buffer>(get_clock());
+  transform_listener_ =
+    std::make_shared<tf2_ros::TransformListener>(*transform_buffer_, this);
 }
 
+/**
+ * @details The transform listener comes last, as in amelioration mode.
+ */
 void Interface::setUpOdometry(const Parameters& parameters)
 {
   matcher_ = std::make_unique<Matcher>(parameters);
 
   lo_frame_id_ = get_parameter("lo_frame_id").as_string();
-  initial_pose_topic_ = get_parameter("initial_pose_topic").as_string();
+  initial_pose_topic_ = readTopic("initial_pose_topic");
 
-  for (const auto& [name, value] : {
-      std::pair<std::string, std::string>{"scan_topic",
-        get_parameter("scan_topic").as_string()},
-      {"initial_pose_topic", initial_pose_topic_},
-      {"pose_estimate_topic", get_parameter("pose_estimate_topic").as_string()},
-      {"path_estimate_topic", get_parameter("path_estimate_topic").as_string()},
-      {"lo_topic", get_parameter("lo_topic").as_string()}})
-  {
-    if (value.empty())
-    {
-      const std::string problem = name + " must name a topic";
-      RCLCPP_FATAL(get_logger(), "Refusing to start: %s", problem.c_str());
-      throw std::invalid_argument(problem);
-    }
-  }
-
-  odometry_publisher_ = create_publisher<nav_msgs::msg::Odometry>(
-    get_parameter("lo_topic").as_string(), 1);
+  odometry_publisher_ =
+    create_publisher<nav_msgs::msg::Odometry>(readTopic("lo_topic"), 1);
   pose_publisher_ = create_publisher<geometry_msgs::msg::PoseStamped>(
-    get_parameter("pose_estimate_topic").as_string(), 1);
+    readTopic("pose_estimate_topic"), 1);
   path_publisher_ = create_publisher<nav_msgs::msg::Path>(
-    get_parameter("path_estimate_topic").as_string(), 1);
+    readTopic("path_estimate_topic"), 1);
 
   clear_trajectory_service_ = create_service<std_srvs::srv::Trigger>(
     "~/clear_estimated_trajectory",
     std::bind(&Interface::clearTrajectory, this, std::placeholders::_1,
       std::placeholders::_2),
     rclcpp::ServicesQoS(), service_group_);
+
+  const bool served_by_executor = false;
+  initial_pose_group_ = create_callback_group(
+    rclcpp::CallbackGroupType::MutuallyExclusive, served_by_executor);
 
   set_initial_pose_service_ = create_service<std_srvs::srv::Trigger>(
     "~/set_initial_pose",
@@ -1287,6 +1334,12 @@ void Interface::start(
   const std::shared_ptr<std_srvs::srv::Trigger::Request>,
   std::shared_ptr<std_srvs::srv::Trigger::Response> response)
 {
+  if (locked_ && matcher_)
+  {
+    const std::lock_guard<std::mutex> lock(matcher_mutex_);
+    matcher_->forgetMotion();
+  }
+
   RCLCPP_INFO(get_logger(), "%s is now available.",
     std::string(nameOfMode(mode_)).c_str());
   locked_ = false;

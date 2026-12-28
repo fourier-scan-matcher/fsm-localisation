@@ -39,6 +39,7 @@ import launch_ros.actions
 import launch_testing
 import launch_testing.actions
 import launch_testing.asserts
+import launch_testing.util
 import pytest
 
 CASES = {
@@ -51,6 +52,10 @@ CASES = {
     'bad_caster': ({'mode': 'amelioration', 'map_scan_method': 'raymarch'},
                    'map_scan_method'),
     'empty_topic': ({'mode': 'odometry', 'lo_topic': ''}, 'lo_topic'),
+    'bad_topic': ({'mode': 'odometry', 'initial_pose_topic': 'bad-topic'},
+                  'initial_pose_topic'),
+    'bad_map_scan_topic': ({'mode': 'amelioration',
+                            'map_scan_topic': 'bad-topic'}, 'map_scan_topic'),
 }
 
 
@@ -67,18 +72,29 @@ def generate_test_description():
         for name, (parameters, _) in CASES.items()
     }
 
+    keep_alive = launch_testing.util.KeepAliveProc()
     return (
         launch.LaunchDescription(
-            list(processes.values()) + [launch_testing.actions.ReadyToTest()]),
+            list(processes.values())
+            + [keep_alive, launch_testing.actions.ReadyToTest()]),
         processes,
     )
 
 
-class TestRefusalIsSaidOutLoud(unittest.TestCase):
+class TestRefusal(unittest.TestCase):
 
-    def test_every_refusal_names_its_setting(
-            self, proc_output, no_mode, unknown_mode, bad_threshold,
-            bad_timeout, bad_caster, empty_topic):
+    def test_every_refusal_names_its_setting_and_ends_the_process(
+            self, proc_info, proc_output, no_mode, unknown_mode, bad_threshold,
+            bad_timeout, bad_caster, empty_topic, bad_topic,
+            bad_map_scan_topic):
+        """
+        Write the setting, or its value, to the terminal and exit with one.
+
+        Each process has to end by itself, before anything tells it to. An
+        abort under an exception that nobody caught has another code, and it
+        would bury the sentence under a message about that exception. A process
+        that hangs on its way out has no code at all.
+        """
         processes = {
             'no_mode': no_mode,
             'unknown_mode': unknown_mode,
@@ -86,34 +102,16 @@ class TestRefusalIsSaidOutLoud(unittest.TestCase):
             'bad_timeout': bad_timeout,
             'bad_caster': bad_caster,
             'empty_topic': empty_topic,
+            'bad_topic': bad_topic,
+            'bad_map_scan_topic': bad_map_scan_topic,
         }
 
         for name, (_, expected) in CASES.items():
-            proc_output.assertWaitFor(expected, process=processes[name],
-                                      timeout=30, stream='stderr')
-
-
-@launch_testing.post_shutdown_test()
-class TestRefusalEndsTheProcess(unittest.TestCase):
-
-    def test_every_refusal_exits_rather_than_aborts(
-            self, proc_info, no_mode, unknown_mode, bad_threshold,
-            bad_timeout, bad_caster, empty_topic):
-        """
-        End the process on purpose rather than by aborting.
-
-        What is being ruled out is the abort an uncaught exception leaves,
-        which would bury the sentence above under a message about an exception
-        nobody caught, and that is not what an operator needs to read.
-
-        Two codes are allowed rather than one. Run on its own the node exits
-        with one, and that is the number an operator sees. Here six of them
-        refuse at once, and the launch system tears the survivors down as soon
-        as the first is gone, so a process can be signalled while it is still
-        on its way out. An abort is neither of those two numbers, which is what
-        makes this worth asserting at all.
-        """
-        for process in (no_mode, unknown_mode, bad_threshold, bad_timeout,
-                        bad_caster, empty_topic):
-            launch_testing.asserts.assertExitCodes(
-                proc_info, allowable_exit_codes=[1, -2], process=process)
+            with self.subTest(case=name):
+                proc_info.assertWaitForShutdown(process=processes[name],
+                                                timeout=30)
+                proc_output.assertWaitFor(expected, process=processes[name],
+                                          timeout=30, stream='stderr')
+                launch_testing.asserts.assertExitCodes(
+                    proc_info, allowable_exit_codes=[1],
+                    process=processes[name])
