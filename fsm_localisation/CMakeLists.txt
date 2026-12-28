@@ -168,7 +168,7 @@ if(BUILD_TESTING)
 
   ament_add_gtest(test_fsm_localisation_node_params
     test/test_node_params.cpp
-    ENV ROS_DOMAIN_ID=71)
+    ENV ROS_DOMAIN_ID=81)
   target_link_libraries(test_fsm_localisation_node_params
     fsm_localisation_interface)
 
@@ -215,7 +215,7 @@ if(BUILD_TESTING)
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/test)
 
   add_launch_test(test/test_mode_switch.py TIMEOUT 300
-    ENV ROS_DOMAIN_ID=77
+    ENV ROS_DOMAIN_ID=82
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/test)
 
   add_launch_test(test/test_refuses_to_start.py TIMEOUT 300
