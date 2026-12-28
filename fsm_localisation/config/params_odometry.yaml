@@ -145,8 +145,11 @@
     # a standing sensor keeps one keyframe rather than adding up small false
     # steps.
     #
-    # Both at 0, every scan becomes the keyframe, which is how this odometry
-    # has always matched.
+    # With either of them at 0, every scan becomes the keyframe, which is how
+    # this odometry matched before it had keyframes. Both are 0 here, so
+    # keyframes are off. On recorded drives matched at all 3600 rays of the
+    # sensor, keyframes made the large errors worse on two of three drives,
+    # and they did best with a lower size_scan. The README has the figures.
     keyframe_distance: 0.0
     keyframe_angle:    0.0
 
@@ -154,11 +157,12 @@
     # between the two scans before it, rather than at the keyframe's pose.
     # That motion is scaled by the time since the scan before over the time
     # it took, so a scan after dropped scans starts as far on as the sensor
-    # went at the same speed and turning rate. A
-    # match that starts at the keyframe can settle on no motion at all while
-    # the sensor has moved, and a keyframe that is renewed only by its matches
-    # then holds that error until the sensor stops. Off, every match starts at
-    # the keyframe's pose, which is how this odometry has always matched.
+    # went at the same speed and turning rate. A match that starts at the
+    # keyframe can settle on no motion at all while the sensor has moved, and
+    # a keyframe that is renewed only by its matches then holds that error
+    # until the sensor stops. Off, every match starts at the keyframe's pose,
+    # unless start_from_wheel_odometry is on. Without keyframes that pose is
+    # the pose of the scan before, where version 1.0.0 started each match.
     start_from_previous_motion: false
 
     # Each match starts where the wheel odometry's motion since the scan

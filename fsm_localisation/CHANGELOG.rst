@@ -4,6 +4,85 @@ Changelog for package fsm_localisation
 
 Forthcoming
 -----------
+* Adds settings to odometry mode for keyframes, for the start of a match and
+  for speed limits. The entries below describe them. The shipped
+  ``params_odometry.yaml`` leaves all of them off, so odometry mode matches as
+  in 1.0.0.
+* Adds ``keyframe_distance``, in metres, and ``keyframe_angle``, in radians, to
+  odometry mode. Both are 0.0 by default. The node matches each scan against a
+  keyframe, which is a scan that it keeps with its pose. When a match puts a
+  scan at least that far from the keyframe, or turned by at least that angle,
+  the scan becomes the new keyframe. If one of the two settings is 0.0, each
+  scan becomes the keyframe, and keyframes are off. In measurements at 3600
+  rays, keyframes removed the false turn of a robot that stood still for 57 s.
+  They decreased the median error on two of three drives, but made the 95th
+  percentile of the error much larger on two of the three. They did best
+  with ``size_scan`` at 900. The README section "Odometry mode only" gives
+  the figures, the limits and the advice.
+* Adds ``start_from_previous_motion`` to odometry mode, ``false`` by default.
+  When it is on, each match starts where the scan would be if the sensor did
+  its motion between the two previous scans again. The matcher scales that
+  motion by the time since the last scan. When it is off, each match starts at
+  the pose of the keyframe, unless ``start_from_wheel_odometry`` is on.
+* Adds ``start_from_wheel_odometry``, ``false`` by default, and
+  ``odom_frame_id``, ``odom`` by default, to odometry mode. When the first
+  setting is on, each match starts from the motion of the sensor in
+  ``odom_frame_id`` since the last scan. The node reads this motion from the
+  transform tree and waits for it for ``tf_lookup_timeout`` at most. If the
+  tree has no route between the two frames, the node does not wait. If the node
+  cannot read the motion, the match starts as ``start_from_previous_motion``
+  tells, and the node gives a warning.
+* Adds ``max_speed``, in m/s, and ``max_turn_rate``, in rad/s, to odometry
+  mode. Both are 0.0 by default, which sets no limit. If a match moves or turns
+  the sensor faster than its limit since the last matched scan, the node
+  refuses the match. The scan then gets no pose, and the node gives a warning.
+  The next scan is matched as if the refused scan did not come. After a refused
+  scan, the velocity on ``lo_topic`` is too large for one scan. The README
+  gives the reason.
+* Known fault: with ``max_speed``, ``max_turn_rate`` or
+  ``start_from_previous_motion`` on, the node can refuse each scan after the
+  stamps of the scans go back, for example when a recording plays in a loop.
+  With ``start_from_wheel_odometry`` on, a jump of the wheel odometry can
+  have the same effect, which is read from the code and not measured. The
+  README gives the details. With the shipped settings, these faults do not
+  occur.
+* Refuses an odometry match that has no usable start. With
+  ``start_from_previous_motion`` or ``start_from_wheel_odometry``, a match can
+  start outside the area that the keyframe covers. The matcher then looks for a
+  new start within ``xy_bound``. If it finds none, the scan gets no pose, and
+  the node gives a warning. The next scan is matched as if the refused scan did
+  not come. For code that calls ``FSM::Match::fmt``, ``FSM::output_params`` has
+  the new flag ``start_outside_reference``. When the flag is set, the returned
+  pose is only the start of the match.
+* Writes the rotation criterion and the translation criterion of each odometry
+  match on the log line ``FSM executed in``, after the time. The translation
+  criterion is the mean absolute range difference in metres. ``MatchResult``
+  has the two values as ``rotation_criterion`` and ``translation_criterion``.
+* Makes the transform plans of odometry mode when the node starts, if
+  ``size_scan`` is not 0. Before, the first match made them, and the node
+  dropped the scans that came in during that time. If ``size_scan`` is 0, the
+  first match still makes them, because the first scan gives the size.
+* Locks the odometry matcher during each match. Before,
+  ``clear_estimated_trajectory`` and ``set_initial_pose`` could change the pose
+  or the path while a match ran on a different executor thread. Now each of
+  these services waits until the node publishes the match.
+* ``Matcher::process`` takes two optional arguments, the wheel motion and the
+  stamp of the scan in seconds. A call with the ranges alone compiles as
+  before. Without a stamp, ``max_speed`` and ``max_turn_rate`` have no effect,
+  and the matcher does not scale the previous motion. ``MatchError`` has the
+  new values ``implausible_motion`` and ``start_outside_reference``.
+  ``Parameters`` and ``MatchResult`` have new members, so compile each
+  dependent package again.
+* Corrects the comment on ``xy_bound`` in ``params_amelioration.yaml``. It said
+  that ``xy_bound`` also limits how far a correction moves from the estimate.
+  That is true only when ``enforce_translation_bound`` is on, and the file sets
+  it to ``false``. No value in the file changes.
+* Names two faults of ROS libraries in the README, which are not faults of this
+  package. With ``tf2_ros`` 0.45.10, a node whose start is refused can stay
+  alive and silent. With Fast DDS 3.6.2, a node can crash while its process
+  exits. In a stress test with these versions, 7 of 240 runs hung. With
+  ``ros-lyrical-tf2-ros`` 0.45.12 and ``ros-lyrical-fastdds`` 3.6.3, all 240
+  runs passed. To get the newer versions, upgrade the ROS packages.
 * Declares as test dependencies the packages that the Python tests import:
   ``launch``, ``launch_ros``, ``launch_testing``, ``python3-pytest``,
   ``rcl_interfaces``, ``rclpy`` and ``tf2_msgs``. Before, the tests got them

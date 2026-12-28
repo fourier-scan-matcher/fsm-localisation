@@ -327,7 +327,7 @@ the setting.
 No parameter in this package carries a descriptor with a declared range, which is
 what would catch this declaratively and would also make the range visible to
 `ros2 param describe`. Found, recorded, not fixed: it is a small amount of work
-per parameter and the node declares thirty three.
+per parameter and the node declares forty.
 
 ### Odometry mode assumes a sensor that sees all the way round
 
@@ -370,14 +370,12 @@ The alternative is to export the arithmetic settings as a usage requirement of
 the exported targets, which imposes them on a consumer that may have its own
 reasons for the settings it chose. Left to the readme to warn about instead.
 
-### The repository the manifest names does not exist yet
+### The repository the manifest names now exists
 
 `package.xml`, `CITATION.cff` and this package's own readme all name
-`fourier-scan-matcher/fsm-localisation`, which returns 404. The organisation
-exists and hosts the predecessor, so the name is the intended home rather than a
-mistake, but it has to be created before any of those three tell the truth. There
-is no apt package and no published image either, and the readme no longer claims
-otherwise.
+`fourier-scan-matcher/fsm-localisation`. When this note was first written the
+address returned 404. The repository exists now, and version 1.0.0 is released
+for ROS 2 Lyrical, so `apt` serves it as `ros-lyrical-fsm-localisation`.
 
 ### A third copy of the personal shell profile lives in the proof tree
 
@@ -506,9 +504,9 @@ The index that selects the best candidate is a `double` there where both other
 copies hold it as an unsigned integer. That is a defect in that copy and is not
 ported. Recorded so that nobody ports it later by matching the wrong reference.
 
-### The panel's commit guard and pre-commit requirement are not adopted
+### The pre-commit configuration checks only, it formats nothing
 
-The agent panel this work was executed with prescribes a `commit-guard` skill and
-a pre-commit hook. Neither exists in this repository and neither repository in
-this family carries a pre-commit configuration. Noted rather than silently
-ignored.
+The repository carries a `.pre-commit-config.yaml` since version 1.1.0. Its six
+checks read the files and change none: large files, case conflicts, merge
+conflicts, symlinks, XML and YAML. No hook formats the sources.
+

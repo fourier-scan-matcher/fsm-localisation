@@ -103,7 +103,8 @@ TEST(NodeParameters, TheIdleModesSettingsCannotStopTheNode)
   EXPECT_NO_THROW(Interface{inAmeliorationModeWith({
         rclcpp::Parameter("lo_topic", ""),
         rclcpp::Parameter("path_estimate_topic", ""),
-        rclcpp::Parameter("initial_pose_topic", "")})});
+        rclcpp::Parameter("initial_pose_topic", ""),
+        rclcpp::Parameter("keyframe_distance", -0.1)})});
 }
 
 TEST(NodeParameters, AnOccupancyThresholdOutsideAPercentageIsRefused)
@@ -187,6 +188,18 @@ TEST(NodeParameters, TheMatchersOwnRefusalsStillHoldInBothModes)
 
   EXPECT_THROW(
     Interface{inAmeliorationModeWith({rclcpp::Parameter("ray_search", "near")})},
+    std::invalid_argument);
+}
+
+/**
+ * @brief A keyframe distance that the matcher's own `validate` refuses stops a
+ * node in odometry mode.
+ */
+TEST(NodeParameters, ANegativeKeyframeDistanceIsRefusedInOdometryMode)
+{
+  EXPECT_THROW(
+    Interface{inOdometryModeWith({
+        rclcpp::Parameter("keyframe_distance", -0.1)})},
     std::invalid_argument);
 }
 

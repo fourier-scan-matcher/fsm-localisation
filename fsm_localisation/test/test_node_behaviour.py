@@ -235,6 +235,13 @@ class TestNodeBehaviour(unittest.TestCase):
             'max_recoveries': 10,
             'rng_seed': 0,
             'ray_search': 'angular',
+            'keyframe_distance': 0.0,
+            'keyframe_angle': 0.0,
+            'start_from_previous_motion': False,
+            'start_from_wheel_odometry': False,
+            'max_speed': 0.0,
+            'max_turn_rate': 0.0,
+            'odom_frame_id': 'odom',
             'scan_qos_reliability': 'reliable',
             'scan_qos_depth': 1,
         }
