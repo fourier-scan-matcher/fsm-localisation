@@ -2,8 +2,8 @@
 Changelog for package fsm_localisation
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Forthcoming
------------
+1.1.0 (2026-12-28)
+------------------
 * Adds settings to odometry mode for keyframes, for the start of a match and
   for speed limits. The entries below describe them. The shipped
   ``params_odometry.yaml`` leaves all of them off, so odometry mode matches as
