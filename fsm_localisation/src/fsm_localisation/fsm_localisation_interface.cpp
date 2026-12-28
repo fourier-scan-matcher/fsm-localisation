@@ -541,17 +541,26 @@ std::string Interface::correctFrom(
   return {};
 }
 
+/**
+ * @details Only odometry mode places `base_frame_id` in the transform tree.
+ * Its default there is a frame of the node's own, because a robot's tree
+ * already places the sensor's frame, and tf2 keeps one parent for a frame.
+ */
 void Interface::declareParameters()
 {
   const std::string name = get_name();
 
   declare_parameter("mode", "");
 
+  const bool places_base_frame =
+    modeFromName(get_parameter("mode").as_string()) == Mode::odometry;
+
   declare_parameter("scan_topic", "/base_scan");
   declare_parameter("pose_estimate_topic", name + "/pose_estimate");
 
   declare_parameter("global_frame_id", "map");
-  declare_parameter("base_frame_id", "base_laser_link");
+  declare_parameter("base_frame_id",
+    places_base_frame ? name + "/sensor" : std::string("base_laser_link"));
 
   declare_parameter("scan_qos_reliability", "reliable");
   declare_parameter("scan_qos_depth", 1);
@@ -742,12 +751,13 @@ void Interface::publishMapScan(const sensor_msgs::msg::LaserScan& real_scan,
 }
 
 void Interface::publishOdometry(const MatchResult& result,
-  const rclcpp::Time& stamp, double interval)
+  const rclcpp::Time& stamp, double interval,
+  const std::string& sensor_frame_id)
 {
   nav_msgs::msg::Odometry message;
   message.header.stamp = stamp;
   message.header.frame_id = lo_frame_id_;
-  message.child_frame_id = base_frame_id_;
+  message.child_frame_id = sensor_frame_id;
 
   message.pose.pose = retypePose(result.increment);
 
@@ -1073,7 +1083,7 @@ void Interface::scanCallback(sensor_msgs::msg::LaserScan::ConstSharedPtr scan)
   }
 
   publishTransform(*result, stamp);
-  publishOdometry(*result, stamp, interval);
+  publishOdometry(*result, stamp, interval, scan->header.frame_id);
   publishPose(*result, stamp);
   publishPath(*result, stamp);
 }

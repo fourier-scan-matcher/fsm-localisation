@@ -214,6 +214,10 @@ if(BUILD_TESTING)
     ENV ROS_DOMAIN_ID=76
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/test)
 
+  add_launch_test(test/test_both_modes.py TIMEOUT 300
+    ENV ROS_DOMAIN_ID=85
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/test)
+
   add_launch_test(test/test_mode_switch.py TIMEOUT 300
     ENV ROS_DOMAIN_ID=82
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/test)
@@ -236,6 +240,10 @@ if(BUILD_TESTING)
 
   add_launch_test(test/test_wheel_start.py TIMEOUT 300
     ENV ROS_DOMAIN_ID=84
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/test)
+
+  add_launch_test(test/test_wheel_start_on_robot.py TIMEOUT 300
+    ENV ROS_DOMAIN_ID=86
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/test)
 
   add_launch_test(test/test_wheel_start_without_route.py TIMEOUT 300

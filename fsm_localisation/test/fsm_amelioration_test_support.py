@@ -58,8 +58,7 @@ ROBOT_FRAME = 'base_footprint'
 SENSOR_FRAME = 'base_laser_link'
 GLOBAL_FRAME = 'map'
 
-CORRECTED_POSE_TOPIC = '/fsm_localisation/pose_estimate'
-MAP_SCAN_TOPIC = '/fsm_localisation/map_scan'
+NODE_NAME = 'fsm_localisation'
 
 
 def compose(a, b):
@@ -67,6 +66,14 @@ def compose(a, b):
     return (a[0] + math.cos(a[2]) * b[0] - math.sin(a[2]) * b[1],
             a[1] + math.sin(a[2]) * b[0] + math.cos(a[2]) * b[1],
             wrap(a[2] + b[2]))
+
+
+def relative(a, b):
+    """Return b, given in the frame a is given in, as a sees it."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    return (math.cos(a[2]) * dx + math.sin(a[2]) * dy,
+            -math.sin(a[2]) * dx + math.cos(a[2]) * dy,
+            wrap(b[2] - a[2]))
 
 
 def wrap(angle):
@@ -229,7 +236,7 @@ def upside_down(ranges, first_angle=-math.pi):
 class AmeliorationHarness(Node):
     """Drives a node in the correcting mode and collects what it publishes."""
 
-    def __init__(self):
+    def __init__(self, node_name=NODE_NAME):
         super().__init__('amelioration_harness')
 
         self.corrected = []
@@ -240,8 +247,9 @@ class AmeliorationHarness(Node):
         qos.reliability = ReliabilityPolicy.RELIABLE
 
         self.create_subscription(PoseWithCovarianceStamped,
-                                 CORRECTED_POSE_TOPIC, self.corrected.append, qos)
-        self.create_subscription(LaserScan, MAP_SCAN_TOPIC,
+                                 '/%s/pose_estimate' % node_name,
+                                 self.corrected.append, qos)
+        self.create_subscription(LaserScan, '/%s/map_scan' % node_name,
                                  self.map_scans.append, qos)
         self.create_subscription(TFMessage, '/tf', self.transforms.append, qos)
 
@@ -261,7 +269,7 @@ class AmeliorationHarness(Node):
             TFMessage, '/tf_static', static)
 
         self.service_clients = {
-            name: self.create_client(Trigger, '/fsm_localisation/' + name)
+            name: self.create_client(Trigger, '/%s/%s' % (node_name, name))
             for name in ('start', 'stop', 'correct_once')
         }
 

@@ -48,12 +48,24 @@
     # --------------------------------------------------------------------------
     # Frames
     # --------------------------------------------------------------------------
-    # The node publishes the transform between consecutive laser frames, from
-    # base_frame_id to lo_frame_id, and the current pose estimate with respect
-    # to global_frame_id. Frame names carry no leading slash; tf2 rejects one.
+    # The node publishes the current pose estimate with respect to
+    # global_frame_id. Frame names carry no leading slash; tf2 rejects one.
     global_frame_id: "map"
-    base_frame_id:   "base_laser_link"
-    lo_frame_id:     "lo"
+
+    # The node places base_frame_id in lo_frame_id at every matched scan. The
+    # transform is the displacement of the laser since the last matched scan.
+    # base_frame_id is a frame of the node's own, so that no frame of the
+    # robot's tree gains a second parent. Set it to the laser's own frame only
+    # when nothing else places that frame. On a robot whose tree places the
+    # laser, the laser would lose its place there. A correcting node beside
+    # this one could then make no correction, and start_from_wheel_odometry
+    # would no longer find the laser in odom_frame_id.
+    #
+    # Only the transform uses base_frame_id. The messages on lo_topic name the
+    # scan's own frame as their child_frame_id, so that a consumer can carry
+    # the velocity to the robot through the robot's tree.
+    base_frame_id: "fsm_localisation/sensor"
+    lo_frame_id:   "lo"
 
     # --------------------------------------------------------------------------
     # Matcher
@@ -189,7 +201,9 @@
     #
     # A jump of the wheel odometry that keeps the start inside the keyframe is
     # not noticed, and the match can settle on a wrong pose. max_speed and
-    # max_turn_rate refuse a jump that is faster than the sensor can move.
+    # max_turn_rate refuse such a match only while it is faster than the
+    # limits, counted from the last matched scan. That time grows with each
+    # refused scan, so the limits delay the wrong pose and do not prevent it.
     start_from_wheel_odometry: false
 
     # The fastest the sensor can move, in metres per second, and turn, in

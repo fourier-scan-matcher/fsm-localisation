@@ -34,11 +34,13 @@ import launch
 import launch_ros.actions
 import launch_testing.actions
 import pytest
+from rcl_interfaces.srv import GetParameters
 import rclpy
 from rclpy.node import Node
 
 ODOMETRY_NODE = 'fsm_localisation_odometry'
 AMELIORATION_NODE = 'fsm_localisation_amelioration'
+SERVICE_TIMEOUT = 20.0
 
 
 @pytest.mark.launch_test
@@ -105,6 +107,29 @@ class TestModeSwitch(unittest.TestCase):
         return {name for name, _ in
                 self.observer.get_subscriber_names_and_types_by_node(node_name, '/')
                 if name not in ('/parameter_events',)}
+
+    def base_frame_of(self, node_name):
+        """Return the value a node has for base_frame_id."""
+        client = self.observer.create_client(
+            GetParameters, '/%s/get_parameters' % node_name)
+        self.assertTrue(client.wait_for_service(timeout_sec=SERVICE_TIMEOUT))
+        future = client.call_async(
+            GetParameters.Request(names=['base_frame_id']))
+        rclpy.spin_until_future_complete(self.observer, future,
+                                         timeout_sec=SERVICE_TIMEOUT)
+        return future.result().values[0].string_value
+
+    def test_the_odometry_places_a_frame_of_its_own(self):
+        """
+        Default to a frame named after the node, in odometry mode alone.
+
+        The correcting mode places other frames, and there the setting keeps
+        the name of the laser's own frame.
+        """
+        self.assertEqual(self.base_frame_of(ODOMETRY_NODE),
+                         ODOMETRY_NODE + '/sensor')
+        self.assertEqual(self.base_frame_of(AMELIORATION_NODE),
+                         'base_laser_link')
 
     def test_each_mode_offers_its_own_services_and_only_those(self):
         odometry = self.services_of(ODOMETRY_NODE)

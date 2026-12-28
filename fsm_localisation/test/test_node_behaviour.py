@@ -191,11 +191,33 @@ class TestNodeBehaviour(unittest.TestCase):
 
         transform = self.harness.transforms[-1].transforms[0]
         self.assertEqual(transform.header.frame_id, 'lo')
-        self.assertEqual(transform.child_frame_id, 'base_laser_link')
+        self.assertEqual(transform.child_frame_id, 'fsm_localisation/sensor')
 
         for name in (odometry.header.frame_id, odometry.child_frame_id,
                      self.harness.poses[-1].header.frame_id):
             self.assertFalse(name.startswith('/'), name)
+
+    def test_the_odometry_names_the_frame_of_its_scan(self):
+        """
+        Name the scan's own frame in the odometry, and not in the transform.
+
+        A robot's tree places the scan's frame, so a consumer can carry the
+        velocity to the robot from there. The transform places a frame of the
+        node's own.
+        """
+        self.harness.call('start')
+        self.harness.clear()
+        for stamp, x in ((FIRST_STAMP, 3.0), (SECOND_STAMP, 3.02)):
+            scan = build_scan(stamp, (x, 2.5, 0.0))
+            scan.header.frame_id = 'another_laser_link'
+            self.harness.publish(scan)
+            self.harness.spin()
+
+        self.assertEqual(self.harness.odometry[-1].child_frame_id,
+                         'another_laser_link')
+        self.assertEqual(
+            self.harness.transforms[-1].transforms[0].child_frame_id,
+            'fsm_localisation/sensor')
 
     def test_a_scan_of_a_different_length_is_matched_rather_than_dropped(self):
         """
@@ -224,7 +246,7 @@ class TestNodeBehaviour(unittest.TestCase):
         expected = {
             'scan_topic': '/base_scan',
             'global_frame_id': 'map',
-            'base_frame_id': 'base_laser_link',
+            'base_frame_id': 'fsm_localisation/sensor',
             'lo_frame_id': 'lo',
             'size_scan': 0,
             'min_magnification_size': 0,

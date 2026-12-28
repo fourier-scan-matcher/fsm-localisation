@@ -125,10 +125,20 @@ private:
   void publishMapScan(const sensor_msgs::msg::LaserScan& real_scan,
     const Pose& corrected_sensor, const bool upside_down,
     const rclcpp::Time& stamp);
+  /**
+   * @brief Publish the last displacement and the velocity it has over
+   * `interval` seconds.
+   * @param sensor_frame_id the scan's own frame, which the message names as
+   * its child frame. The robot's tree places that frame, so a consumer can
+   * carry the velocity to the robot.
+   */
   void publishOdometry(const MatchResult& result, const rclcpp::Time& stamp,
-    double interval);
+    double interval, const std::string& sensor_frame_id);
   void publishPath(const MatchResult& result, const rclcpp::Time& stamp);
   void publishPose(const MatchResult& result, const rclcpp::Time& stamp);
+  /**
+   * @brief Place `base_frame_id` in `lo_frame_id` at the last displacement.
+   */
   void publishTransform(const MatchResult& result, const rclcpp::Time& stamp);
 
   /**
@@ -191,6 +201,8 @@ private:
   std::unique_ptr<tf2_ros::TransformBroadcaster> transform_broadcaster_;
 
   std::string global_frame_id_;
+
+  /** @brief The frame that the transform of odometry mode places. */
   std::string base_frame_id_;
 
   /** @brief Start and stop write it and callbacks read it on other threads. */
