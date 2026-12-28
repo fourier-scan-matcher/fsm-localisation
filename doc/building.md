@@ -1,6 +1,10 @@
 # Building
 
-This page describes the two build options for comparing builds, how to use this package as a dependency of your own package, and the build that traces where the time goes. [Installation](../README.md#installation) in the README gives the normal build.
+This page describes the Docker image, the two build options for comparing builds, how to use this package as a dependency of your own package, and the build that traces where the time goes. [Installation](../README.md#installation) in the README gives the normal build.
+
+## The Docker image
+
+The first step of the build upgrades the packages of the base image. The image thus gets the current ROS packages, also when the base image on your machine is old. [Faults of two ROS libraries](troubleshooting.md#faults-of-two-ros-libraries) describes two faults that older ROS packages have.
 
 ## Build options for comparing builds
 

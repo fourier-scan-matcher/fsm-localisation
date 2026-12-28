@@ -161,7 +161,8 @@
     # this odometry matched before it had keyframes. Both are 0 here, so
     # keyframes are off. On recorded drives matched at all 3600 rays of the
     # sensor, keyframes made the large errors worse on two of three drives,
-    # and they did best with a lower size_scan. The README has the figures.
+    # and they did best with a lower size_scan. doc/parameters.md has the
+    # figures.
     keyframe_distance: 0.0
     keyframe_angle:    0.0
 

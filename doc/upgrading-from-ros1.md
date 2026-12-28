@@ -2,21 +2,23 @@
 
 This page concerns the odometry mode, which is the part that has a ROS 1 predecessor. It lists what changed between the two versions and the defects that were corrected on the way.
 
-## The matcher is unchanged
+## The port left the matcher unchanged
 
-This is measured rather than asserted. Driven over identical synthetic scans, the two versions agree on every published quantity to better than 4e-15. That is six orders of magnitude inside the 1e-9 bar that the comparison demands. Both sides are checked against themselves first, three runs each, so that the comparison rests on something reproducible.
+This was measured rather than asserted, in August 2026 and before version 1.0.0. Driven over identical synthetic scans, the two versions agreed on every published quantity to better than 4e-15. That is six orders of magnitude inside the 1e-9 bar that the comparison demands. Both sides were checked against themselves first, three runs each, so that the comparison rests on something reproducible.
 
-## It is faster
+Since version 1.0.0, a scan with an odd number of rays gives another answer, because the spectrum of an odd length is now read correctly. Version 1.1.0 added keyframes and other settings, which the shipped odometry configuration leaves off.
 
-Driven over the same synthetic scans on the same machine, compiled with the same optimisation settings and with the ROS layer taken out of the picture on both sides, a match takes a little under half the time it did. The median over 3444 matches across six scenarios is 18.3 ms against 45.6 ms. Roughly half of that gain comes from a compiler fifteen years newer and from returning results rather than writing them through output pointers. The rest comes from the new `angular` ray search.
+## It is faster without keyframes
+
+This was measured in the same month, before keyframes were added. [Keyframes](parameters.md#keyframes) gives the match times with them. Driven over the same synthetic scans on the same machine, compiled with the same optimisation settings and with the ROS layer taken out of the picture on both sides, a match takes a little under half the time it did. The median over 3444 matches across six scenarios is 18.3 ms against 45.6 ms. Roughly half of that gain comes from a compiler fifteen years newer and from returning results rather than writing them through output pointers. The rest comes from the new `angular` ray search.
 
 ## What changed
 
 * The four services return `std_srvs/srv/Trigger` instead of taking and returning nothing, so callers now get a success flag and a message.
-* Output is stamped from the incoming scan rather than from the clock at the moment of processing. The reported twist follows from the interval between scan stamps, so it no longer varies with machine load.
+* Output is stamped from the incoming scan rather than from the clock at the moment of processing. The reported twist follows from the stamps of the matched scans, so it no longer varies with machine load.
 * `std_msgs/Header` has no sequence number in ROS 2, so the published messages no longer carry one.
 * The reliability and the depth of the scan subscription are parameters. The default mirrors ROS 1, but a `best_effort` sensor driver now needs `scan_qos_reliability` set to match, or no scans arrive at all.
-* Frame id defaults lost their leading slash.
+* Frame id defaults lost their leading slash. Since version 1.1.0, `base_frame_id` defaults to `<node name>/sensor`, a frame of the node's own.
 * A scan carrying fewer ranges than `size_scan` is refused with a warning instead of being read past its end.
 
 ## Defects corrected before the port

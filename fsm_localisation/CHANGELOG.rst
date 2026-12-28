@@ -31,8 +31,8 @@ Forthcoming
   rays, keyframes removed the false turn of a robot that stood still for 57 s.
   They decreased the median error on two of three drives, but made the 95th
   percentile of the error much larger on two of the three. They did best with
-  ``size_scan`` at 900. The README section "Odometry mode only" gives the
-  figures, the limits and the advice.
+  ``size_scan`` at 900. The page ``doc/parameters.md`` gives the figures, the
+  limits and the advice.
 * Adds ``start_from_previous_motion`` to odometry mode, ``false`` by default.
   When it is on, each match starts where the scan would be if the sensor did
   its motion between the two previous scans again. The matcher scales that
@@ -130,8 +130,8 @@ Forthcoming
   ``tf2_ros`` 0.45.10, a node that is destroyed immediately after it made its
   transform listener can hang. The node now makes the listener last. The fault
   is in the library, and ``ros-lyrical-tf2-ros`` 0.45.12 corrects it.
-* Names in the README a fault of Fast DDS 3.6.2, which is not a fault of this
-  package. With this version, a node can crash while its process exits.
+* Names in ``doc/troubleshooting.md`` a fault of Fast DDS 3.6.2, which is
+  not a fault of this package. With this version, a node can crash while its process exits.
   ``ros-lyrical-fastdds`` 3.6.3 corrects it. To get the newer versions of the
   two libraries, upgrade the ROS packages.
 * Upgrades the packages of the base image in ``docker/Dockerfile``, so that the

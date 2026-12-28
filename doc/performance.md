@@ -1,6 +1,6 @@
 # Performance
 
-This page describes what the map costs and what it bounds in the amelioration mode. The measurements were taken on a 1.70 GHz laptop core. [`ray_search`](parameters.md#ray_search) gives the timings of the two ray searches, and [Upgrading from the ROS 1 version](upgrading-from-ros1.md) compares the speed of this version with the ROS 1 version.
+This page describes what the map costs and what it bounds in the amelioration mode. The measurements were taken on a 1.70 GHz laptop core. [`ray_search`](parameters.md#ray_search) gives the timings of the two ray searches, [Keyframes](parameters.md#keyframes) gives the match times of the odometry mode with and without keyframes, and [Upgrading from the ROS 1 version](upgrading-from-ros1.md) compares the speed of this version with the ROS 1 version.
 
 ## A correction is cheaper than an odometry match
 
