@@ -28,6 +28,12 @@ In the odometry mode the first scan to arrive settles the size for the session, 
 
 Any other value reduces every scan to that many rays before matching, and refuses a scan that carries fewer. This is the setting to reach for when matching cannot keep up. Execution time rises faster than the ray count does, so halving the rays buys back more than half the time. If a match takes longer than the interval between its inputs, the node says so periodically and names this setting.
 
+## `xy_bound` and `t_bound`
+
+These two settings say how far from its first start a match may start again. A match can go wrong, for example when its position leaves the area that the map or the scan before covers. The matcher then draws a new start at random and tries again, which is a recovery. The new start lies at most `xy_bound` from the first start along x and along y, and is turned at most `t_bound` from it. With the shipped 0.2 m and pi/4, that is up to 0.2 m to either side and up to 45 degrees either way.
+
+The two settings do not limit how far a match moves the pose. A result can lie further than `xy_bound` from its start. Only `enforce_translation_bound` brings in a limit of that kind, and both shipped files leave it off.
+
 ## `ray_search`
 
 `ray_search` picks between two ways of finding the wall each ray meets.

@@ -189,19 +189,12 @@ A parameter outside its permitted range is refused at start-up with a sentence n
 | `pose_estimate_topic` | where this node's answer is published. The message type differs by mode | `<node name>/pose_estimate` |
 | `global_frame_id` | the global frame, for example `map` | `map` |
 | `base_frame_id` | the frame that the odometry mode places in `lo_frame_id`. By default it is a frame of the node's own, so that the sensor's frame gains no second parent. The amelioration mode does not use it | `<node name>/sensor` in the odometry mode, `base_laser_link` in the amelioration mode |
-| `size_scan` | how many rays a scan is matched at. `0` matches every ray the scan carries | 0 |
-| `min_magnification_size` | base angular oversampling | 0 |
-| `max_magnification_size` | maximum angular oversampling | 3 |
-| `num_iterations` | greater displacement between the two inputs requires higher values | 2 |
-| `xy_bound` | axis-wise radius for drawing a new initial position when a recovery is attempted | 0.2 |
-| `t_bound` | angular radius for the same | pi/4 |
-| `max_counter` | lower values decrease execution time | 200 |
-| `max_recoveries` | lower values decrease execution time | 10 |
-| `rng_seed` | `0` draws the recovery search from hardware entropy, as always. Any other value seeds its generators | 0 |
-| `ray_search` | `angular` or `windowed`. How each ray is matched to the wall it meets | `angular` |
-| `enforce_early_gearup` | jump to maximum oversampling once the rotation criterion passes 0.99999 | false |
-| `enforce_translation_bound` | abandon a candidate whose position wanders more than `xy_bound` plus 0.01 from where the translation stage started | false |
-| `recover_on_failed_sift` | start a recovery when every candidate angle fails its trial translation, rather than carrying on with an angle that failed | false |
+| `size_scan` | The number of rays that a scan is matched at. `0` matches every ray that the scan carries, so a sensor with 3600 rays is matched at 3600. Any other number reduces every scan to that many rays. A lower number makes a match faster | 0 |
+| `num_iterations` | How long the matcher works on the position at each pass. Inputs that lie further apart need a higher value, and a higher value takes more time | 2 |
+| `xy_bound` | How far from its first start a match may start again after it went wrong, along x and along y, in metres. With 0.2 the new start is drawn up to 0.2 m to either side. It does not limit how far a match moves the pose | 0.2 |
+| `t_bound` | How far the new start may be turned from the first one, in radians. pi/4 is 45 degrees | pi/4 |
+| `max_recoveries` | How many times one match may start again before it gives up. A lower number makes the slowest matches faster | 10 |
+| `rng_seed` | The seed of the random new starts. `0` draws them from hardware entropy, as always. Any other value seeds the generators | 0 |
 | `scan_qos_reliability` | `reliable` or `best_effort`. Sensor drivers commonly publish `best_effort`, and a mismatched subscription receives nothing at all | `reliable` |
 | `scan_qos_depth` | subscription queue depth | 1 |
 | `tf_lookup_timeout` | seconds to wait for a transform. The amelioration mode waits for the placement of the sensor on the robot. The odometry mode reads this setting only with `start_from_wheel_odometry` | 0.1 |
@@ -211,8 +204,6 @@ Frame ids carry no leading slash, because tf2 rejects one.
 `size_scan` is the setting to lower when matching cannot keep up. Any value other than `0` reduces every scan to that many rays and refuses a scan that carries fewer. [`size_scan`](doc/parameters.md#size_scan) explains how the size is settled in each mode.
 
 A seeded `rng_seed` does not make two runs repeat exactly, because the node draws on several threads. [`rng_seed`](doc/parameters.md#rng_seed) gives the detail.
-
-The shipped amelioration configuration turns `enforce_early_gearup` and `recover_on_failed_sift` on. The shipped odometry configuration leaves all three switches off. [The three matcher switches](doc/parameters.md#the-three-matcher-switches) gives the reasons.
 
 ### Odometry mode only
 
@@ -246,6 +237,22 @@ The shipped odometry configuration leaves keyframes, the two other starts and th
 | `correction_frame_id` | the frame the correction alone is broadcast to | `<node name>/corrected` |
 
 The sensor's frame for a correction is read off the scan message. [`map_scan_method`](doc/parameters.md#map_scan_method) compares the three casters.
+
+### Settings of the method, best left as they are
+
+These settings belong to the matching method, and both modes read them. You should not need to change them, which is why they stand last here and in both shipped files. The node works with the shipped values as they are.
+
+| Parameter | Description | Default |
+| --- | --- | --- |
+| `min_magnification_size` | How finely the matcher resolves the turn at the start of a match. A value of m compares at 2^m times as many directions as the scan has rays | 0 |
+| `max_magnification_size` | How finely it resolves the turn at the end. With 3 and a scan of 360 rays, that is an eighth of a degree. Larger values give more accuracy and take more time | 3 |
+| `max_counter` | The most passes that a match makes at one value of the magnification before it moves on to the next. A lower number makes the slowest matches faster | 200 |
+| `ray_search` | `angular` or `windowed`. How the matcher finds the wall that each ray meets. `windowed` is kept only so that a run can be compared with older published results | `angular` |
+| `enforce_early_gearup` | Jumps straight to the maximum magnification once the rotation criterion passes 0.99999, which saves time on a match that is going well | false |
+| `enforce_translation_bound` | Gives up on a try whose position has moved more than `xy_bound` plus 0.01 m from where its pass started. With an `xy_bound` of 0.2 that is 0.21 m | false |
+| `recover_on_failed_sift` | Starts a match again when every candidate turn fails its trial move. Off, the match carries on with the turn of a try that failed | false |
+
+The shipped amelioration configuration turns `enforce_early_gearup` and `recover_on_failed_sift` on. The shipped odometry configuration leaves all three switches off. [The three matcher switches](doc/parameters.md#the-three-matcher-switches) gives the reasons.
 
 ## Troubleshooting
 
