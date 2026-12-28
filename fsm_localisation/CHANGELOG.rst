@@ -2,6 +2,19 @@
 Changelog for package fsm_localisation
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
+Forthcoming
+-----------
+* Rewrites the comments of ``params_odometry.yaml`` and
+  ``params_amelioration.yaml`` in plain words. Each comment says what the
+  setting does and gives an example with numbers. No value changes.
+* Says in the comments on ``xy_bound`` and ``t_bound`` that the two settings
+  set the start of a recovery and do not limit the result of a match.
+* Moves seven settings of the method to the end of the two files, with a note
+  that a user does not have to change them. They are
+  ``min_magnification_size``, ``max_magnification_size``, ``max_counter``,
+  ``ray_search``, ``enforce_early_gearup``, ``enforce_translation_bound`` and
+  ``recover_on_failed_sift``.
+
 1.1.0 (2026-12-28)
 ------------------
 * Adds settings to odometry mode for keyframes, for the start of a match and
