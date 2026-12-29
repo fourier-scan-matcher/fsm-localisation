@@ -194,7 +194,7 @@ A parameter outside its permitted range is refused at start-up with a sentence n
 | `xy_bound` | How far from its first start a match may start again after it went wrong, along x and along y, in metres. With 0.2 the new start is drawn up to 0.2 m to either side. It does not limit how far a match moves the pose | 0.2 |
 | `t_bound` | How far the new start may be turned from the first one, in radians. pi/4 is 45 degrees | pi/4 |
 | `max_recoveries` | How many times one match may start again before it gives up. A lower number makes the slowest matches faster | 10 |
-| `rng_seed` | The seed of the random new starts. `0` draws them from hardware entropy, as always. Any other value seeds the generators | 0 |
+| `rng_seed` | The seed of the random new starts. `0` draws them from hardware entropy, as always. Any other value makes every match start from the same random numbers, so a match with the same input gives the same result | 0 |
 | `scan_qos_reliability` | `reliable` or `best_effort`. Sensor drivers commonly publish `best_effort`, and a mismatched subscription receives nothing at all | `reliable` |
 | `scan_qos_depth` | subscription queue depth | 1 |
 | `tf_lookup_timeout` | seconds to wait for a transform. The amelioration mode waits for the placement of the sensor on the robot. The odometry mode reads this setting only with `start_from_wheel_odometry` | 0.1 |
@@ -203,7 +203,7 @@ Frame ids carry no leading slash, because tf2 rejects one.
 
 `size_scan` is the setting to lower when matching cannot keep up. Any value other than `0` reduces every scan to that many rays and refuses a scan that carries fewer. [`size_scan`](doc/parameters.md#size_scan) explains how the size is settled in each mode.
 
-A seeded `rng_seed` does not make two runs repeat exactly, because the node draws on several threads. [`rng_seed`](doc/parameters.md#rng_seed) gives the detail.
+A seeded `rng_seed` fixes the random new starts, but it does not by itself make two runs of the node the same. [`rng_seed`](doc/parameters.md#rng_seed) gives the detail.
 
 ### Odometry mode only
 

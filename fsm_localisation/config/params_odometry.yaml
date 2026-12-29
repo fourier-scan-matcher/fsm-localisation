@@ -136,13 +136,13 @@
     # recovery draws nothing, so this setting does not change it.
     #
     # With 0 the node draws from hardware entropy, as this algorithm has always
-    # done. Any other number seeds the generator of each executor thread once,
-    # at the first draw on that thread.
+    # done. With any other number, every match that needs a recovery starts
+    # from the same random numbers. So a match with the same input gives
+    # the same result, and one that was refused is refused again.
     #
-    # A seed does not make two runs repeat exactly. Any executor thread may run
-    # a match, so which draw a recovery gets depends on how the threads were
-    # scheduled. Two runs over the same input can still differ where a
-    # recovery was needed.
+    # A seed does not by itself make two runs of the node the same. The node may
+    # match other scans from one run to the next, and FFTW may pick another
+    # plan in another process.
     rng_seed: 0
 
     # --------------------------------------------------------------------------

@@ -56,7 +56,9 @@
 #include <limits>
 #include <memory>
 #include <numeric>
+#include <set>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -100,6 +102,14 @@ const double kRb1AngleMin = -2.3387413;
 const double kRb1AngleMax = 2.3387413;
 
 const Pose kTruth{1.53, 1.07, 0.4};
+
+const Pose kRecoveryTruth{3.0, 0.3, 1.6};
+const Pose kRecoveryEstimate{5.85, 0.3, 1.6};
+const double kRecoveryScanScale = 1.1;
+
+const double kSecondRecoveryGrowth = 1.5;
+
+const unsigned int kRecoverySeed = 1234U;
 
 nav_msgs::msg::OccupancyGrid roomMessage()
 {
@@ -163,6 +173,7 @@ class OnePointOfFreeSpace : public FSM::GridReference
 
   bool isFree(const double x, const double y) const noexcept override
   {
+    asked_.emplace(x, y);
     return x == free_point_.x && y == free_point_.y;
   }
 
@@ -179,15 +190,21 @@ class OnePointOfFreeSpace : public FSM::GridReference
     return out;
   }
 
+  const std::set<std::pair<double, double>>& askedPositions() const
+  {
+    return asked_;
+  }
+
  private:
 
   Pose free_point_;
+  mutable std::set<std::pair<double, double>> asked_;
 };
 
 Parameters defaultParameters()
 {
   Parameters parameters;
-  parameters.rng_seed = 1234U;
+  parameters.rng_seed = kRecoverySeed;
   return parameters;
 }
 
@@ -232,6 +249,32 @@ std::vector<double> narrowScanFromTruth(const OccupancyGridMap& map,
 
   return std::vector<double>(panoramic.begin() + prefix,
     panoramic.begin() + prefix + rays);
+}
+
+/**
+ * @brief Every position a correction asks its map about, when the map refuses
+ * all of them but the estimate, so that the correction spends every recovery.
+ */
+std::set<std::pair<double, double>> positionsAsked(
+  const unsigned int rng_seed, const unsigned int max_recoveries)
+{
+  const Pose estimate{1.0, 1.0, 0.0};
+
+  const std::shared_ptr<const OnePointOfFreeSpace> map =
+    std::make_shared<const OnePointOfFreeSpace>(estimate);
+
+  Parameters parameters = defaultParameters();
+  parameters.rng_seed = rng_seed;
+  parameters.max_recoveries = max_recoveries;
+
+  const Corrector corrector(parameters, map);
+
+  const std::vector<double> scan(90U, 2.0);
+
+  EXPECT_FALSE(corrector.correct(
+      scan, estimate, kRangeMax, kFullTurn, kFirstRayAtMinusPi).has_value());
+
+  return map->askedPositions();
 }
 
 }
@@ -520,6 +563,40 @@ TEST(Corrector, TheSameCorrectionTwiceGivesTheSameAnswerExactly)
   EXPECT_EQ(first->num_recoveries, second->num_recoveries);
 }
 
+/**
+ * @brief A correction that needs a recovery, run twice on one thread with one
+ * seed, gives one answer, the first run's answer being the expected one.
+ */
+TEST(Corrector, ACorrectionThatRecoversGivesTheSameAnswerTwice)
+{
+  const std::shared_ptr<const OccupancyGridMap> map = mapOf(roomMessage());
+  ASSERT_NE(map, nullptr);
+
+  std::vector<double> scan =
+    map->ranges(kRecoveryTruth, kNumRays, kRangeMax);
+
+  for (double& range : scan)
+    range *= kRecoveryScanScale;
+
+  const Corrector corrector(defaultParameters(), map);
+
+  const std::expected<CorrectionResult, CorrectionError> first =
+    corrector.correct(scan, kRecoveryEstimate, kRangeMax, kFullTurn,
+      kFirstRayAtMinusPi);
+  const std::expected<CorrectionResult, CorrectionError> second =
+    corrector.correct(scan, kRecoveryEstimate, kRangeMax, kFullTurn,
+      kFirstRayAtMinusPi);
+
+  ASSERT_TRUE(first.has_value());
+  ASSERT_TRUE(second.has_value());
+  ASSERT_GT(first->num_recoveries, 0U);
+
+  EXPECT_EQ(first->corrected.x, second->corrected.x);
+  EXPECT_EQ(first->corrected.y, second->corrected.y);
+  EXPECT_EQ(first->corrected.t, second->corrected.t);
+  EXPECT_EQ(first->num_recoveries, second->num_recoveries);
+}
+
 TEST(Corrector, ACorrectionIsNotAffectedByTheOneBeforeIt)
 {
   const std::shared_ptr<const OccupancyGridMap> map = mapOf(roomMessage());
@@ -670,4 +747,70 @@ TEST(Corrector, AMatchThatSpendsEveryRecoveryIsRefused)
 
   ASSERT_FALSE(corrected.has_value());
   EXPECT_EQ(corrected.error(), CorrectionError::recovery_budget_exhausted);
+}
+
+/**
+ * @brief A second recovery of one correction tries positions that the first did
+ * not, so it adds about as many positions as the first one asked about.
+ * Measured, one recovery asks about 10002 positions and two ask about 20002.
+ * Two that draw alike ask about 10002.
+ */
+TEST(Corrector, ASecondRecoveryTriesNewPositions)
+{
+  const std::size_t one = positionsAsked(kRecoverySeed, 0U).size();
+  const std::size_t two = positionsAsked(kRecoverySeed, 1U).size();
+
+  EXPECT_GT(two, kSecondRecoveryGrowth * one);
+}
+
+/**
+ * @brief A seeded correction with two recoveries, run twice, asks its map about
+ * the same positions, those of the first run being the expected ones.
+ */
+TEST(Corrector, ACorrectionWithTwoRecoveriesTriesTheSamePositionsTwice)
+{
+  const std::set<std::pair<double, double>> first =
+    positionsAsked(kRecoverySeed, 1U);
+  const std::set<std::pair<double, double>> second =
+    positionsAsked(kRecoverySeed, 1U);
+
+  EXPECT_TRUE(first == second);
+}
+
+/**
+ * @brief A seeded correction asks its map about the same positions on a second
+ * thread as on the test's thread, the latter being the expected ones.
+ */
+TEST(Corrector, ASecondThreadTriesTheSamePositions)
+{
+  const std::set<std::pair<double, double>> here =
+    positionsAsked(kRecoverySeed, 1U);
+
+  std::set<std::pair<double, double>> there;
+  std::thread([&there]() { there = positionsAsked(kRecoverySeed, 1U); }).join();
+
+  EXPECT_TRUE(here == there);
+}
+
+/**
+ * @brief With seed 0, two corrections that each follow a seeded one on the same
+ * thread try different positions.
+ */
+TEST(Corrector, WithSeedZeroASeededCorrectionBeforeDoesNotFixThePositions)
+{
+  static_cast<void>(positionsAsked(kRecoverySeed, 0U));
+  const std::set<std::pair<double, double>> first = positionsAsked(0U, 0U);
+
+  static_cast<void>(positionsAsked(kRecoverySeed, 0U));
+  const std::set<std::pair<double, double>> second = positionsAsked(0U, 0U);
+
+  EXPECT_FALSE(first == second);
+}
+
+/**
+ * @brief With seed 0 two corrections of one input try different positions.
+ */
+TEST(Corrector, WithSeedZeroTwoCorrectionsTryDifferentPositions)
+{
+  EXPECT_NE(positionsAsked(0U, 0U), positionsAsked(0U, 0U));
 }

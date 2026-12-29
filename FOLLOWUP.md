@@ -461,7 +461,7 @@ number, so two implementations may differ even from the same seed. Comparing the
 recovery path across versions would first need that conversion written out
 explicitly rather than taken from the library.
 
-A non-zero `rng_seed` does not make a run repeat, even within one build. Each executor thread seeds its own generator, and any of them may run a match. Thus which draw a recovery gets depends on the thread schedule. A unit test shows only that one thread seeded alike draws alike.
+A non-zero `rng_seed` makes every match start from the same random numbers on any thread, so a match with the same input gives the same result in one process. It does not by itself make a run of the node repeat, because which scans the node matches depends on timing, and FFTW may pick another plan in another process. No replay of a recording has measured how far two seeded runs still differ.
 
 The seed also reached only one branch of the predecessor's proof tree. The other still seeds from hardware entropy, with no setting to change that. That changes nothing about the reference recordings, which were captured from a build where recovery never fired.
 

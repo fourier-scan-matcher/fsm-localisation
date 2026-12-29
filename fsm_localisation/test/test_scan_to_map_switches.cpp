@@ -47,14 +47,6 @@
  * candidate that left the room from a candidate that outran its bound, which
  * is the difference between the condition already there and the one
  * `enforce_translation_bound` adds.
- * **Determinism.** The recovery search draws from a thread local engine that
- * `Utils::randomEngine` re-seeds only when it is handed a seed different from
- * the one it currently holds, so two matches run with the same pinned seed in
- * the same process do not draw the same numbers. Every match below is preceded
- * by `pinTheRecoverySearch`, which hands the engine a different seed first, so
- * that the seed each match asks for genuinely re-seeds it. Without that, a case
- * comparing two runs that both recover would be comparing two different random
- * draws and would pass or fail by luck.
  */
 
 #include <gtest/gtest.h>
@@ -78,8 +70,6 @@ const unsigned int kScanSize = 360U;
 const double kMaxRange = 100.0;
 
 const unsigned int kRecoverySeed = 12345U;
-
-const unsigned int kSeedNudge = 999983U;
 
 const int kSiftTrialIterations = 2;
 
@@ -189,11 +179,6 @@ FSM::input_params matcherParameters()
   return ip;
 }
 
-void pinTheRecoverySearch()
-{
-  FSM::Utils::randomEngine(kSeedNudge);
-}
-
 std::vector<std::pair<double, double>> roomRing()
 {
   return {
@@ -210,7 +195,6 @@ FSM::MatchOutput runMatch(
   const FSM::Pose& estimate, const FSM::input_params& ip)
 {
   room.forget();
-  pinTheRecoverySearch();
 
   return FSM::Match::fmt(real_scan, estimate, FSM::Reference(room, kMaxRange),
     FSM::DFTUtils::forwardPlan(kScanSize), FSM::DFTUtils::inversePlan(kScanSize),

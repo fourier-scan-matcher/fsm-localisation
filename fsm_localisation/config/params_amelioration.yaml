@@ -192,14 +192,13 @@
     # recovery draws nothing, so this setting does not change it.
     #
     # With 0 the node draws from hardware entropy, as this algorithm has always
-    # done. Any other number seeds the generator of each executor thread once,
-    # at the first draw on that thread.
+    # done. With any other number, every correction that needs a recovery starts
+    # from the same random numbers. So a correction with the same input gives
+    # the same result, and one that was refused is refused again.
     #
-    # A seed does not make two runs repeat exactly. Any executor thread may run
-    # a correction, so which draw a recovery gets depends on how the threads
-    # were scheduled. Two corrections of the same input can still differ where
-    # a recovery was needed. One of them can even settle while the other is
-    # refused.
+    # A seed does not by itself make two runs of the node the same. The node may
+    # match other scans from one run to the next, and FFTW may pick another
+    # plan in another process.
     rng_seed: 0
 
     # --------------------------------------------------------------------------
@@ -290,7 +289,6 @@
     # fails, on is to start a recovery, and off is to carry on with the turn of
     # a try that failed.
     #
-    # On, a correction makes a recovery more often. A correction that needs a
-    # recovery can differ from one run to the next, as the comment on rng_seed
-    # says.
+    # On, a correction makes a recovery more often. With rng_seed at 0, a
+    # correction that needs a recovery can differ from one run to the next.
     recover_on_failed_sift: true

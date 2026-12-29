@@ -194,8 +194,7 @@ TEST(RecoverySeed, TheSameSeedProducesTheSameSequence)
     {
       const FSM::Pose pose =
         FSM::Utils::generatePose(base, map, 0.2, 0.3, 0.0,
-          FSM::RaySearch::angular,
-          i == 0 ? seed : 0).value();
+          FSM::RaySearch::angular, seed).value();
       drawn.push_back(pose.x);
       drawn.push_back(pose.y);
       drawn.push_back(pose.t);
@@ -212,6 +211,35 @@ TEST(RecoverySeed, TheSameSeedProducesTheSameSequence)
     EXPECT_DOUBLE_EQ(first[i], again[i]) << "element " << i;
 
   EXPECT_NE(first, other) << "two different seeds produced the same sequence";
+}
+
+/**
+ * @brief Two matchers in the same state, given one seed and one scan pair that
+ * needs a recovery, give one pose, the first matcher's being the expected one.
+ */
+TEST(RecoverySeed, AMatchThatRecoversGivesTheSamePoseTwice)
+{
+  fsm_localisation::Parameters seeded = parameters();
+  seeded.rng_seed = 1234U;
+
+  const auto match = [&seeded]()
+  {
+    fsm_localisation::Matcher matcher(seeded);
+    EXPECT_FALSE(matcher.process(roomScan(0.3, 0.3)).has_value());
+    return matcher.process(roomScan(3.3, 0.3));
+  };
+
+  const auto first = match();
+  const auto second = match();
+
+  ASSERT_TRUE(first.has_value());
+  ASSERT_TRUE(second.has_value());
+  ASSERT_GT(first->num_recoveries, 0U);
+
+  EXPECT_EQ(first->increment.x, second->increment.x);
+  EXPECT_EQ(first->increment.y, second->increment.y);
+  EXPECT_EQ(first->increment.t, second->increment.t);
+  EXPECT_EQ(first->num_recoveries, second->num_recoveries);
 }
 
 TEST(RecoverySeed, TheParametersCarryTheSeedIntoTheMatcher)

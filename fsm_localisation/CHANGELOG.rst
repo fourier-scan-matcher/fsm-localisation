@@ -4,6 +4,13 @@ Changelog for package fsm_localisation
 
 Forthcoming
 -----------
+* Starts the draws of a non-zero ``rng_seed`` again at the first recovery of
+  each match and correction. Before, an executor thread seeded its generator
+  once, so the same correction run twice could give two different results.
+  With a seed, every match that needs a recovery now starts from the same
+  random numbers.
+* Gives ``0`` as ``rng_seed`` a generator of its own on each thread. Before, a
+  seeded match on the same thread decided what an unseeded one drew after it.
 * Rewrites the comments of ``params_odometry.yaml`` and
   ``params_amelioration.yaml`` in plain words. Each comment says what the
   setting does and gives an example with numbers. No value changes.

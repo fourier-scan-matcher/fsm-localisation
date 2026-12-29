@@ -46,9 +46,11 @@ Measured over 13908 matches drawn from a recorded dataset at `size_scan: 360`, `
 
 ## `rng_seed`
 
-`rng_seed` decides how the recovery search draws the poses it restarts a match from. `0`, the default, draws them from hardware entropy, as this algorithm has always done. Any other value seeds the generator of each executor thread with that value, once, at the first draw on that thread.
+`rng_seed` decides how the recovery search draws the poses it restarts a match from. `0`, the default, draws them from hardware entropy, as this algorithm has always done. With any other value, every match or correction that needs a recovery starts from the same random numbers, on whatever thread it runs. The recoveries inside one match go on from those numbers, so each of them tries other poses.
 
-The node runs several executor threads, and any of them may run a match or a correction. So which draw a recovery gets depends on the thread schedule. Two runs over the same input can still differ at a step that needed a recovery, and a correction can settle in one run and be refused in another. On a recording from a real robot, three odometry runs at `rng_seed` 1 went over the same 2000 scans. The second and the third each differed from the first from step 79.
+So a match or a correction with the same input and the same settings gives the same result each time in one process. A correction that was refused is refused again when it gets the same input. With `0`, such a repeat can give another result.
+
+A seed does not by itself make two runs of the node the same. The node may match other scans from one run to the next, because which scans it gets to depends on how fast it runs. FFTW may also pick another plan in another process. The CMake option `FSM_LOCALISATION_DETERMINISTIC_FFT=ON` prevents this, and the Docker build takes it as the argument `DETERMINISTIC_FFT=ON`. [Building](building.md) describes it.
 
 A match that needs no recovery draws nothing, so the seed does not change it.
 
@@ -60,7 +62,7 @@ The shipped amelioration configuration turns two of them on and leaves `enforce_
 
 The shipped odometry configuration leaves all three off. They default to off, since a node given neither configuration file has no mode to infer them from.
 
-With `recover_on_failed_sift` on, a correction reaches the recovery path more often than before. A correction that needs a recovery can differ from one run to the next, as [`rng_seed`](#rng_seed) explains.
+With `recover_on_failed_sift` on, a correction reaches the recovery path more often than before. With `rng_seed` at `0`, a correction that needs a recovery can differ from one run to the next, as [`rng_seed`](#rng_seed) explains.
 
 ## Keyframes
 
@@ -89,7 +91,7 @@ The columns at 1200 and 900 rays come from older code, with one run each and a k
 
 On a fourth recording, the robot stood still for 57 s. At 3600 rays its heading was 4.62 degrees off at the end without keyframes, and 0.00 degrees off with them (measured). On another recording of a standing robot, of 54 s, the two values were 0.11 and 0.00 degrees.
 
-A match that needs a recovery draws a random start, so two runs of one drive can end far apart. At 3600 rays, single runs of one drive ended up to 162 degrees apart in heading without keyframes. With keyframes it was up to 101 degrees. For this reason the table does not give the error at the end of a drive.
+With `rng_seed` at `0`, as in these runs, a match that needs a recovery draws a random start, so two runs of one drive can end far apart. At 3600 rays, single runs of one drive ended up to 162 degrees apart in heading without keyframes. With keyframes it was up to 101 degrees. For this reason the table does not give the error at the end of a drive.
 
 ### When to switch keyframes on
 
