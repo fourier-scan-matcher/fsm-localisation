@@ -263,11 +263,20 @@
     # The factor that the covariance of each match is multiplied by, before
     # the node publishes it on lo_topic and adds it up on pose_estimate_topic.
     # It must be greater than 0. With 1 the node publishes the covariance as
-    # the node estimates it from the match. A direction whose variance is
-    # that of the search window is not multiplied. A match that spent its
-    # recovery budget takes the window variance in every direction, and it
-    # is not multiplied either.
+    # the node estimates it from the match. A direction that takes the
+    # largest uncertainty below is not multiplied. A match that spent its
+    # recovery budget takes the largest uncertainty in every direction, and
+    # it is not multiplied either.
     odometry_covariance_scale: 1.0
+
+    # The largest uncertainty of a match, as the half width of an even spread
+    # in position, in metres, and in heading, in radians. Both must be greater
+    # than 0. A direction in which the match tells nothing takes the variance
+    # of that spread. With the values below, that is a standard deviation of
+    # 0.115 m and of 0.45 rad. These two settings do not change where a
+    # recovery starts, which xy_bound and t_bound set.
+    max_uncertainty_xy: 0.2
+    max_uncertainty_t:  0.785398163397448
 
     # --------------------------------------------------------------------------
     # Node behaviour

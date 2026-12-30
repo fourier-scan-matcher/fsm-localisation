@@ -644,6 +644,8 @@ void Interface::declareParameters()
   declare_parameter("enforce_early_gearup", false);
   declare_parameter("enforce_translation_bound", false);
   declare_parameter("recover_on_failed_sift", false);
+  declare_parameter("max_uncertainty_xy", 0.2);
+  declare_parameter("max_uncertainty_t", M_PI / 4);
   declare_parameter("keyframe_distance", 0.0);
   declare_parameter("keyframe_angle", 0.0);
   declare_parameter("start_from_previous_motion", false);
@@ -946,6 +948,10 @@ Parameters Interface::readParameters(const Mode mode)
     get_parameter("enforce_translation_bound").as_bool();
   parameters.recover_on_failed_sift =
     get_parameter("recover_on_failed_sift").as_bool();
+  parameters.max_uncertainty_xy =
+    get_parameter("max_uncertainty_xy").as_double();
+  parameters.max_uncertainty_t =
+    get_parameter("max_uncertainty_t").as_double();
 
   if (mode == Mode::odometry)
   {

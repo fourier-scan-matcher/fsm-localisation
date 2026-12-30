@@ -211,9 +211,19 @@
     covariance_source: "copy"
 
     # The factor that the estimated covariance is multiplied by. It must be
-    # greater than 0. Only "estimate" above uses it. A direction whose
-    # variance is that of the search window is not multiplied.
+    # greater than 0. Only "estimate" above uses it. A direction that takes
+    # the largest uncertainty below is not multiplied.
     map_covariance_scale: 1.0
+
+    # The largest uncertainty of a correction, as the half width of an even
+    # spread in position, in metres, and in heading, in radians. Both must be
+    # greater than 0. Only "estimate" above uses them. A direction in which
+    # the match tells nothing takes the variance of that spread. With the
+    # values below, that is a standard deviation of 0.115 m and of 0.45 rad.
+    # These two settings do not change where a recovery starts, which
+    # xy_bound and t_bound set.
+    max_uncertainty_xy: 0.2
+    max_uncertainty_t:  0.785398163397448
 
     # --------------------------------------------------------------------------
     # Node behaviour

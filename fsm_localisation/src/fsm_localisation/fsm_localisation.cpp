@@ -212,6 +212,16 @@ std::string validate(const Parameters& parameters)
     return "odometry_covariance_scale must be a finite number greater than "
       "zero, got " + std::to_string(parameters.odometry_covariance_scale);
 
+  if (!isFinite(parameters.max_uncertainty_xy)
+    || !(parameters.max_uncertainty_xy > 0.0))
+    return "max_uncertainty_xy must be a finite number greater than zero, "
+      "got " + std::to_string(parameters.max_uncertainty_xy);
+
+  if (!isFinite(parameters.max_uncertainty_t)
+    || !(parameters.max_uncertainty_t > 0.0))
+    return "max_uncertainty_t must be a finite number greater than zero, "
+      "got " + std::to_string(parameters.max_uncertainty_t);
+
   if (parameters.ray_search != "angular" && parameters.ray_search != "windowed")
     return "ray_search must be \"angular\" or \"windowed\", got \""
       + parameters.ray_search + "\"";
@@ -280,8 +290,9 @@ Corrector::correct(std::span<const double> ranges, const Pose& estimate,
     parameters_.estimate_map_covariance
     ? std::optional<CurvatureCovariance>(estimateCurvatureCovariance(*scan,
       match.pose, reference, input_parameters.ray_search,
-      kCurvatureStepCells * map_->resolution(), parameters_.xy_bound,
-      parameters_.t_bound, parameters_.map_covariance_scale))
+      kCurvatureStepCells * map_->resolution(),
+      parameters_.max_uncertainty_xy, parameters_.max_uncertainty_t,
+      parameters_.map_covariance_scale))
     : std::nullopt;
 
   const std::chrono::duration<double> estimate_time = covariance
@@ -447,10 +458,11 @@ Matcher::process(std::span<const double> ranges,
     std::chrono::high_resolution_clock::now();
 
   const Eigen::Matrix3d match_covariance = match.op.recovery_budget_spent
-    ? searchWindowCovariance(parameters_.xy_bound, parameters_.t_bound)
+    ? largestUncertaintyCovariance(parameters_.max_uncertainty_xy,
+      parameters_.max_uncertainty_t)
     : estimateCurvatureCovariance(scan, match.pose, reference_points,
       input_parameters.ray_search, ringPointSpacing(reference_scan_),
-      parameters_.xy_bound, parameters_.t_bound,
+      parameters_.max_uncertainty_xy, parameters_.max_uncertainty_t,
       parameters_.odometry_covariance_scale).covariance;
 
   const std::chrono::duration<double> estimate_time =

@@ -59,6 +59,11 @@ CASES = {
     'unknown_covariance_source': ({'mode': 'amelioration',
                                    'covariance_source': 'guess'},
                                   'covariance_source'),
+    'zero_uncertainty': ({'mode': 'odometry', 'max_uncertainty_xy': 0.0},
+                         'max_uncertainty_xy'),
+    'zero_heading_uncertainty': ({'mode': 'odometry',
+                                  'max_uncertainty_t': 0.0},
+                                 'max_uncertainty_t'),
 }
 
 
@@ -89,7 +94,8 @@ class TestRefusal(unittest.TestCase):
     def test_every_refusal_names_its_setting_and_ends_the_process(
             self, proc_info, proc_output, no_mode, unknown_mode, bad_threshold,
             bad_timeout, bad_caster, empty_topic, bad_topic,
-            bad_map_scan_topic, unknown_covariance_source):
+            bad_map_scan_topic, unknown_covariance_source, zero_uncertainty,
+            zero_heading_uncertainty):
         """
         Write the setting, or its value, to the terminal and exit with one.
 
@@ -108,6 +114,8 @@ class TestRefusal(unittest.TestCase):
             'bad_topic': bad_topic,
             'bad_map_scan_topic': bad_map_scan_topic,
             'unknown_covariance_source': unknown_covariance_source,
+            'zero_uncertainty': zero_uncertainty,
+            'zero_heading_uncertainty': zero_heading_uncertainty,
         }
 
         for name, (_, expected) in CASES.items():

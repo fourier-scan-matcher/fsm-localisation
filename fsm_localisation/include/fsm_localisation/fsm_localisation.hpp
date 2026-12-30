@@ -125,6 +125,20 @@ struct Parameters
    */
   double odometry_covariance_scale{1.0};
 
+  /**
+   * @brief The largest uncertainty of a match in position, in metres, as
+   * the half width of a uniform spread. It does not move where a recovery
+   * restarts, which `xy_bound` sets.
+   */
+  double max_uncertainty_xy{0.2};
+
+  /**
+   * @brief The largest uncertainty of a match in heading, in radians, as
+   * the half width of a uniform spread. It does not move where a recovery
+   * restarts, which `t_bound` sets.
+   */
+  double max_uncertainty_t{M_PI / 4};
+
   int occupancy_threshold{65};
 
   std::string map_scan_method{"ray_marching"};

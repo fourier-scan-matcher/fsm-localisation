@@ -136,9 +136,9 @@ double meanRange(const std::span<const double> scan)
  * Each eigenvector of the curvature takes the variance `scale_factor` times
  * the scale over its eigenvalue, the scale being the position step over the
  * count of rays whose residual lies within it. The variance never exceeds
- * that of a uniform spread over the search window along the eigenvector. A
- * direction in which the error does not rise, or a match with no ray within
- * a step, takes that window variance.
+ * that of a uniform spread over the largest uncertainty along the
+ * eigenvector. A direction in which the error does not rise, or a match with
+ * no ray within a step, takes that variance.
  */
 CurvatureCovariance estimateCurvatureCovariance(
   const std::span<const double> scan,
@@ -146,8 +146,8 @@ CurvatureCovariance estimateCurvatureCovariance(
   const FSM::Reference& reference,
   const FSM::RaySearch ray_search,
   const double step_floor_xy,
-  const double xy_bound,
-  const double t_bound,
+  const double max_uncertainty_xy,
+  const double max_uncertainty_t,
   const double scale_factor)
 {
   const std::vector<double> residuals =
@@ -203,15 +203,15 @@ CurvatureCovariance estimateCurvatureCovariance(
 
   const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> solver(curvature);
   const Eigen::Matrix3d& directions = solver.eigenvectors();
-  const Eigen::Vector3d window =
-    Eigen::Vector3d(xy_bound, xy_bound, t_bound).cwiseQuotient(steps);
+  const Eigen::Vector3d half_widths = Eigen::Vector3d(max_uncertainty_xy,
+    max_uncertainty_xy, max_uncertainty_t).cwiseQuotient(steps);
 
   Eigen::Vector3d variances = Eigen::Vector3d::Zero();
 
   for (int k = 0; k < kAxes; k++)
   {
     const double cap = 1.0 / (kUniformSpreadVarianceDivisor
-      * directions.col(k).cwiseQuotient(window).squaredNorm());
+      * directions.col(k).cwiseQuotient(half_widths).squaredNorm());
     const double eigenvalue = solver.eigenvalues()(k);
 
     variances(k) = eigenvalue > 0.0 && within_step > 0
@@ -231,13 +231,16 @@ CurvatureCovariance estimateCurvatureCovariance(
 
 /**
  * @details The variance of a uniform spread over a half width `w` is `w^2`
- * over 3. Along a single axis the window's half width is its bound.
+ * over 3. Along a single axis the half width is that axis's largest
+ * uncertainty.
  */
-Eigen::Matrix3d searchWindowCovariance(const double xy_bound,
-  const double t_bound)
+Eigen::Matrix3d largestUncertaintyCovariance(const double max_uncertainty_xy,
+  const double max_uncertainty_t)
 {
-  const Eigen::Vector3d variances = Eigen::Vector3d(xy_bound * xy_bound,
-    xy_bound * xy_bound, t_bound * t_bound) / kUniformSpreadVarianceDivisor;
+  const Eigen::Vector3d variances = Eigen::Vector3d(
+    max_uncertainty_xy * max_uncertainty_xy,
+    max_uncertainty_xy * max_uncertainty_xy,
+    max_uncertainty_t * max_uncertainty_t) / kUniformSpreadVarianceDivisor;
 
   return variances.asDiagonal();
 }

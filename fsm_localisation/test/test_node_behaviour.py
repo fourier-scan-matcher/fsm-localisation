@@ -281,6 +281,8 @@ class TestNodeBehaviour(unittest.TestCase):
             'start_from_wheel_odometry': False,
             'max_speed': 0.0,
             'max_turn_rate': 0.0,
+            'max_uncertainty_xy': 0.2,
+            'max_uncertainty_t': math.pi / 4,
             'odom_frame_id': 'odom',
             'scan_qos_reliability': 'reliable',
             'scan_qos_depth': 1,

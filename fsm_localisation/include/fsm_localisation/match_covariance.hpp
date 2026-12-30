@@ -66,8 +66,10 @@ double meanRange(std::span<const double> scan);
  * @param ray_search how a ring reference is cast into.
  * @param step_floor_xy the smallest position step, in metres, that the
  * reference resolves.
- * @param xy_bound the matcher's search window in position, in metres.
- * @param t_bound the matcher's search window in heading, in radians.
+ * @param max_uncertainty_xy the largest uncertainty in position, as the
+ * half width of a uniform spread, in metres.
+ * @param max_uncertainty_t the largest uncertainty in heading, as the half
+ * width of a uniform spread, in radians.
  * @param scale_factor the fitted factor the covariance is multiplied by.
  * @return the covariance, its scale and its steps.
  * @remark Casts into `reference` 13 times and draws no random number, so it
@@ -79,19 +81,22 @@ CurvatureCovariance estimateCurvatureCovariance(
   const FSM::Reference& reference,
   FSM::RaySearch ray_search,
   double step_floor_xy,
-  double xy_bound,
-  double t_bound,
+  double max_uncertainty_xy,
+  double max_uncertainty_t,
   double scale_factor);
 
 /**
- * @brief The covariance of a uniform spread over the matcher's whole search
- * window, in every direction and with no correlation.
- * @param xy_bound the search window in position, in metres.
- * @param t_bound the search window in heading, in radians.
- * @return `xy_bound` squared over 3 twice and `t_bound` squared over 3 on
- * the diagonal.
+ * @brief The covariance of a uniform spread over the largest uncertainty,
+ * in every direction and with no correlation.
+ * @param max_uncertainty_xy the largest uncertainty in position, as the
+ * half width of the spread, in metres.
+ * @param max_uncertainty_t the largest uncertainty in heading, as the half
+ * width of the spread, in radians.
+ * @return `max_uncertainty_xy` squared over 3 twice and `max_uncertainty_t`
+ * squared over 3 on the diagonal.
  */
-Eigen::Matrix3d searchWindowCovariance(double xy_bound, double t_bound);
+Eigen::Matrix3d largestUncertaintyCovariance(double max_uncertainty_xy,
+  double max_uncertainty_t);
 
 /**
  * @brief The Jacobian of the composition of `relative` onto `base`, as

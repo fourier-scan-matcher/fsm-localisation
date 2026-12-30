@@ -23,6 +23,7 @@
 #include <bit>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "fsm_localisation/fsm_localisation.hpp"
 
@@ -31,9 +32,43 @@ namespace
 constexpr std::uint64_t kPositiveInfinityBits = 0x7FF0000000000000ULL;
 constexpr std::uint64_t kQuietNotANumberBits = 0x7FF8000000000000ULL;
 
+constexpr double kZeroHalfWidth = 0.0;
+constexpr double kNegativeHalfWidth = -0.2;
+
 bool mentions(const std::string& message, const std::string& setting)
 {
   return message.find(setting) != std::string::npos;
+}
+
+/** @brief One of the two settings of the largest uncertainty. */
+struct LargestUncertainty
+{
+  std::string name;
+  double fsm_localisation::Parameters::* field;
+};
+
+const std::vector<LargestUncertainty> kLargestUncertainties{
+  {"max_uncertainty_xy", &fsm_localisation::Parameters::max_uncertainty_xy},
+  {"max_uncertainty_t", &fsm_localisation::Parameters::max_uncertainty_t}};
+
+/**
+ * @brief Checks that `value` in each setting of the largest uncertainty is
+ * refused with a sentence naming that setting and holding `value_text`.
+ */
+void expectEachLargestUncertaintyRefuses(const double value,
+  const std::string& value_text)
+{
+  for (const LargestUncertainty& setting : kLargestUncertainties)
+  {
+    SCOPED_TRACE(setting.name);
+    fsm_localisation::Parameters parameters;
+    parameters.*setting.field = value;
+
+    const std::string problem = fsm_localisation::validate(parameters);
+
+    EXPECT_TRUE(mentions(problem, setting.name)) << problem;
+    EXPECT_TRUE(mentions(problem, value_text)) << problem;
+  }
 }
 
 }
@@ -153,6 +188,44 @@ TEST(ParameterValidation, BoundsOfExactlyZeroAreAllowed)
   parameters.t_bound = 0.0;
 
   EXPECT_EQ(fsm_localisation::validate(parameters), std::string{});
+}
+
+/**
+ * @brief A largest uncertainty of zero, which would claim certainty, is
+ * refused for each setting, the value being the boundary of spec R14.
+ */
+TEST(ParameterValidation, ALargestUncertaintyOfZeroIsRefused)
+{
+  expectEachLargestUncertaintyRefuses(kZeroHalfWidth, "0.0");
+}
+
+/**
+ * @brief A negative largest uncertainty is refused for each setting, the
+ * value chosen below the zero of spec R14.
+ */
+TEST(ParameterValidation, ANegativeLargestUncertaintyIsRefused)
+{
+  expectEachLargestUncertaintyRefuses(kNegativeHalfWidth, "-0.2");
+}
+
+/**
+ * @brief A largest uncertainty that is not a number is refused for each
+ * setting, the value being the quiet NaN of IEEE 754.
+ */
+TEST(ParameterValidation, ALargestUncertaintyThatIsNotANumberIsRefused)
+{
+  expectEachLargestUncertaintyRefuses(
+    std::bit_cast<double>(kQuietNotANumberBits), "nan");
+}
+
+/**
+ * @brief An infinite largest uncertainty is refused for each setting, the
+ * value being the positive infinity of IEEE 754.
+ */
+TEST(ParameterValidation, AnInfiniteLargestUncertaintyIsRefused)
+{
+  expectEachLargestUncertaintyRefuses(
+    std::bit_cast<double>(kPositiveInfinityBits), "inf");
 }
 
 TEST(ParameterValidation, ACounterLimitOfZeroIsRefused)

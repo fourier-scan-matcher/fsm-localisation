@@ -172,9 +172,21 @@ const double kKnownValueTolerance = 1e-10;
 
 /**
  * @brief A map covariance factor that lifts the heading variance of the
- * occluded correction past a uniform spread over `t_bound`.
+ * occluded correction past a uniform spread over `max_uncertainty_t`.
  */
 const double kHeadingCappingScale = 1e5;
+
+/**
+ * @brief The factor the restart bounds are multiplied by, so that they
+ * differ from the largest uncertainty, which defaults to their defaults.
+ */
+const double kRestartBoundFactor = 0.5;
+
+/**
+ * @brief The factor the largest uncertainty is multiplied by, so that it
+ * differs from the restart bounds, whose defaults it defaults to.
+ */
+const double kLargestUncertaintyFactor = 2.0;
 
 /**
  * @brief Half a position step: an answer farther than this from the
@@ -395,7 +407,7 @@ Eigen::Matrix3d initialCovariance()
 }
 
 /**
- * @brief The variance of a uniform spread over a window of half width
+ * @brief The variance of a uniform spread over a span of half width
  * `half_width`.
  */
 double uniformVariance(const double half_width)
@@ -594,17 +606,17 @@ std::string scientific(const double value)
 }
 
 /**
- * @brief The variance of a uniform spread over the whole search window, on
- * the diagonal, with no correlation: `xy_bound` squared over 3 twice and
- * `t_bound` squared over 3.
+ * @brief The variance of a uniform spread over the largest uncertainty, on
+ * the diagonal, with no correlation: `max_uncertainty_xy` squared over 3
+ * twice and `max_uncertainty_t` squared over 3.
  */
-Eigen::Matrix3d searchWindow(const Parameters& parameters)
+Eigen::Matrix3d largestUncertainty(const Parameters& parameters)
 {
-  Eigen::Matrix3d window = Eigen::Matrix3d::Zero();
-  window(0, 0) = uniformVariance(parameters.xy_bound);
-  window(1, 1) = uniformVariance(parameters.xy_bound);
-  window(2, 2) = uniformVariance(parameters.t_bound);
-  return window;
+  Eigen::Matrix3d cap = Eigen::Matrix3d::Zero();
+  cap(0, 0) = uniformVariance(parameters.max_uncertainty_xy);
+  cap(1, 1) = uniformVariance(parameters.max_uncertainty_xy);
+  cap(2, 2) = uniformVariance(parameters.max_uncertainty_t);
+  return cap;
 }
 
 /**
@@ -681,49 +693,54 @@ Eigen::Matrix3d scaledInverse(const KnownCurvature& known,
 }
 
 /**
- * @brief The search window in step units, `xy_bound` over the position step
- * twice and `t_bound` over the heading step.
+ * @brief The largest uncertainty in step units, `max_uncertainty_xy` over
+ * the position step twice and `max_uncertainty_t` over the heading step.
  */
-Eigen::Vector3d windowInSteps(const KnownCurvature& known,
-  const double xy_bound, const double t_bound)
+Eigen::Vector3d largestUncertaintyInSteps(const KnownCurvature& known,
+  const double max_uncertainty_xy, const double max_uncertainty_t)
 {
-  return Eigen::Vector3d(xy_bound, xy_bound, t_bound)
-    .cwiseQuotient(known.steps);
+  return Eigen::Vector3d(max_uncertainty_xy, max_uncertainty_xy,
+    max_uncertainty_t).cwiseQuotient(known.steps);
 }
 
 /**
  * @brief Whether every direction of `covariance` in step units lies below
- * the smallest single axis cap of the window, so that no cap can bind.
+ * the smallest single axis cap of the largest uncertainty, so that no cap
+ * can bind.
  */
 bool reachesNoCap(const Eigen::Matrix3d& covariance,
-  const KnownCurvature& known, const double xy_bound, const double t_bound)
+  const KnownCurvature& known, const double max_uncertainty_xy,
+  const double max_uncertainty_t)
 {
   const Eigen::Matrix3d in_steps = known.steps.cwiseInverse().asDiagonal()
     * covariance * known.steps.cwiseInverse().asDiagonal();
   return in_steps.eigenvalues().real().maxCoeff()
-    < uniformVariance(windowInSteps(known, xy_bound, t_bound).minCoeff());
+    < uniformVariance(largestUncertaintyInSteps(known, max_uncertainty_xy,
+      max_uncertainty_t).minCoeff());
 }
 
 /**
  * @brief The capped covariance: each eigenvector of the curvature in step
  * units takes `factor` times the scale over its eigenvalue, but never more
- * than a uniform spread over the window along that eigenvector, and the
- * result is turned back into metres and radians.
+ * than a uniform spread over the largest uncertainty along that
+ * eigenvector, and the result is turned back into metres and radians.
  */
 Eigen::Matrix3d cappedCovariance(const KnownCurvature& known,
-  const double factor, const double xy_bound, const double t_bound)
+  const double factor, const double max_uncertainty_xy,
+  const double max_uncertainty_t)
 {
   const Eigen::Matrix3d curvature_in_steps = known.steps.asDiagonal()
     * known.curvature * known.steps.asDiagonal();
   const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> solver(
     curvature_in_steps);
-  const Eigen::Vector3d window = windowInSteps(known, xy_bound, t_bound);
+  const Eigen::Vector3d half_widths =
+    largestUncertaintyInSteps(known, max_uncertainty_xy, max_uncertainty_t);
 
   Eigen::Matrix3d covariance_in_steps = Eigen::Matrix3d::Zero();
   for (int k = 0; k < kPoseAxes; k++)
   {
     const Eigen::Vector3d direction = solver.eigenvectors().col(k);
-    const double half_width = 1.0 / direction.cwiseQuotient(window).norm();
+    const double half_width = 1.0 / direction.cwiseQuotient(half_widths).norm();
     const double variance = std::min(
       factor * known.scale / solver.eigenvalues()(k),
       uniformVariance(half_width));
@@ -766,6 +783,23 @@ std::vector<double> ringResiduals(const std::vector<double>& scan,
     residuals[i] = std::fabs(scan[i]
       - std::hypot(hits[i].first - pose.x, hits[i].second - pose.y));
   return residuals;
+}
+
+/**
+ * @brief The curvature at `answer` of an odometry step from `keyframe_scan`
+ * to `scan`, with the errors cast by `FSM::X::find` into the ring of
+ * `keyframe_scan` and the floor that ring's point spacing.
+ */
+KnownCurvature odometryCurvature(const std::vector<double>& keyframe_scan,
+  const std::vector<double>& scan, const Pose& answer)
+{
+  const std::vector<std::pair<double, double>> ring = ringOf(keyframe_scan);
+  const double ring_spacing_m = meanOf(keyframe_scan) * kFullTurn_rad
+    / static_cast<double>(keyframe_scan.size());
+
+  return knownCurvature(
+    [&](const Pose& pose) { return ringResiduals(scan, ring, pose); },
+    answer, scan, ring_spacing_m);
 }
 
 class MapCovariance : public ::testing::TestWithParam<Scene>
@@ -867,6 +901,67 @@ std::string disturbanceName(
   return info.param.name;
 }
 
+/**
+ * @brief The odometry match of the opened niche against the niche, which
+ * spends a budget of no recovery, under `parameters`.
+ */
+std::expected<MatchResult, MatchError> openedNicheMatch(
+  const Parameters& parameters)
+{
+  const std::vector<double> niche(kNicheRays, kNicheRange_m);
+  std::vector<double> opened(kNicheRays, kNicheRange_m + kOpenedNicheGap_m);
+  std::fill(opened.begin() + kNicheRays / 2, opened.end(), kOpenRange_m);
+
+  Matcher matcher(parameters);
+  static_cast<void>(matcher.process(niche));
+
+  return matcher.process(opened);
+}
+
+/**
+ * @brief Checks that the occluded correction in the rich room under
+ * `parameters` lifts its heading past the cap and equals
+ * `cappedCovariance` on the curvature worked out at its answer.
+ */
+void expectTheHeadingCap(const Parameters& parameters)
+{
+  const Scene scene = richRoom();
+
+  const std::shared_ptr<const OccupancyGridMap> map = mapOf(scene);
+  ASSERT_NE(map, nullptr);
+  std::vector<double> scan =
+    map->ranges(scene.truth, kNumRays, scene.range_max_m);
+  occluding().disturb(scan);
+
+  const std::expected<CorrectionResult, CorrectionError> corrected =
+    Corrector(parameters, map).correct(scan, kNearbyStart, scene.range_max_m,
+      kFullTurn_rad, kFirstRayAtMinusPi_rad);
+  ASSERT_TRUE(corrected.has_value());
+  const Pose answer = corrected->corrected;
+
+  const KnownCurvature known = knownCurvature(
+    [&](const Pose& pose)
+    {
+      return absoluteResiduals(scan, *map, pose, scene.range_max_m);
+    },
+    answer, scan, kStepFloorCells * map->resolution());
+
+  const Eigen::Matrix3d uncapped =
+    scaledInverse(known, parameters.map_covariance_scale);
+  const Eigen::Matrix3d expected = cappedCovariance(known,
+    parameters.map_covariance_scale, parameters.max_uncertainty_xy,
+    parameters.max_uncertainty_t);
+
+  ASSERT_GT(uncapped(2, 2), uniformVariance(parameters.max_uncertainty_t))
+    << "the heading stays inside the largest uncertainty:\n" << uncapped;
+
+  const Eigen::Matrix3d& actual = corrected->covariance->covariance;
+  ::testing::Test::RecordProperty("largest_relative_difference",
+    scientific(largestRelativeDifference(actual, expected)));
+
+  expectSameMatrix(actual, expected, kKnownValueTolerance);
+}
+
 }
 
 /**
@@ -888,10 +983,12 @@ TEST(MatchCovariance, ACorridorIsLessCertainAlongItThanAcrossIt)
 
 /**
  * @brief A corridor whose ends lie beyond the sensor's range gives the
- * direction along it the variance of a uniform spread over the search
- * window, `xy_bound` squared over 3, computed from the parameters (spec R14).
+ * direction along it the variance of a uniform spread over the largest
+ * uncertainty, `max_uncertainty_xy` squared over 3, computed from the
+ * parameters (spec R14).
  */
-TEST(MatchCovariance, ACorridorWithoutVisibleEndsTakesTheWindowAlongIt)
+TEST(MatchCovariance,
+  ACorridorWithoutVisibleEndsTakesTheLargestUncertaintyAlongIt)
 {
   const Scene corridor = openCorridor();
   const Parameters parameters = defaultParameters();
@@ -904,12 +1001,36 @@ TEST(MatchCovariance, ACorridorWithoutVisibleEndsTakesTheWindowAlongIt)
     correctAtTruth(corridor, parameters);
   ASSERT_TRUE(corrected.has_value());
 
-  const double window_variance_m2 = uniformVariance(parameters.xy_bound);
+  const double largest_variance_m2 =
+    uniformVariance(parameters.max_uncertainty_xy);
 
-  EXPECT_NEAR(corrected->covariance->covariance(0, 0), window_variance_m2,
-    kRelativeRounding * window_variance_m2)
+  EXPECT_NEAR(corrected->covariance->covariance(0, 0), largest_variance_m2,
+    kRelativeRounding * largest_variance_m2)
     << corrected->covariance->covariance;
-  EXPECT_LT(corrected->covariance->covariance(1, 1), window_variance_m2)
+  EXPECT_LT(corrected->covariance->covariance(1, 1), largest_variance_m2)
+    << corrected->covariance->covariance;
+}
+
+/**
+ * @brief The direction along a corridor without visible ends takes a
+ * uniform spread over `max_uncertainty_xy` and not over `xy_bound`, with
+ * `xy_bound` moved off its default, the expected value computed from the
+ * parameters (spec R14).
+ */
+TEST(MatchCovariance, TheCapAlongACorridorFollowsTheLargestUncertainty)
+{
+  Parameters parameters = defaultParameters();
+  parameters.xy_bound = kRestartBoundFactor * parameters.max_uncertainty_xy;
+
+  const std::optional<CorrectionResult> corrected =
+    correctAtTruth(openCorridor(), parameters);
+  ASSERT_TRUE(corrected.has_value());
+
+  const double largest_variance_m2 =
+    uniformVariance(parameters.max_uncertainty_xy);
+
+  EXPECT_NEAR(corrected->covariance->covariance(0, 0), largest_variance_m2,
+    kRelativeRounding * largest_variance_m2)
     << corrected->covariance->covariance;
 }
 
@@ -1160,32 +1281,54 @@ TEST(MatchCovariance, ClearingTheTrajectoryZeroesTheAccumulatedCovariance)
 
 /**
  * @brief An odometry match that spends its recovery budget carries the
- * window variance in every direction, `xy_bound` squared over 3 twice and
- * `t_bound` squared over 3, computed from the parameters (spec R16).
+ * variance of a uniform spread over the largest uncertainty in every
+ * direction, `max_uncertainty_xy` squared over 3 twice and
+ * `max_uncertainty_t` squared over 3, computed from the parameters (spec
+ * R16).
  */
-TEST(MatchCovariance, AMatchThatSpendsItsRecoveryBudgetTakesTheWindow)
+TEST(MatchCovariance,
+  AMatchThatSpendsItsRecoveryBudgetTakesTheLargestUncertainty)
 {
-  const std::vector<double> niche(kNicheRays, kNicheRange_m);
-  std::vector<double> opened(kNicheRays, kNicheRange_m + kOpenedNicheGap_m);
-  std::fill(opened.begin() + kNicheRays / 2, opened.end(), kOpenRange_m);
-
   Parameters parameters = defaultParameters();
   parameters.max_recoveries = 0U;
 
-  Matcher matcher(parameters);
-  static_cast<void>(matcher.process(niche));
-
   const std::expected<MatchResult, MatchError> result =
-    matcher.process(opened);
+    openedNicheMatch(parameters);
   ASSERT_TRUE(result.has_value());
   ASSERT_EQ(result->num_recoveries, parameters.max_recoveries + 1U);
   ASSERT_GT(std::hypot(result->accumulated.x, result->accumulated.y),
     kNicheRange_m);
 
-  const Eigen::Matrix3d window = searchWindow(parameters);
+  const Eigen::Matrix3d cap = largestUncertainty(parameters);
 
-  expectSameMatrix(result->increment_covariance, window);
-  expectSameMatrix(result->accumulated_covariance, window);
+  expectSameMatrix(result->increment_covariance, cap);
+  expectSameMatrix(result->accumulated_covariance, cap);
+}
+
+/**
+ * @brief A match that spends its recovery budget takes the spread over the
+ * largest uncertainty and not over the restart bounds, with the largest
+ * uncertainty moved off its default, the expected values computed from the
+ * parameters (spec R16).
+ */
+TEST(MatchCovariance, ASpentBudgetFollowsTheLargestUncertainty)
+{
+  Parameters parameters = defaultParameters();
+  parameters.max_recoveries = 0U;
+  parameters.max_uncertainty_xy =
+    kLargestUncertaintyFactor * parameters.xy_bound;
+  parameters.max_uncertainty_t =
+    kLargestUncertaintyFactor * parameters.t_bound;
+
+  const std::expected<MatchResult, MatchError> result =
+    openedNicheMatch(parameters);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_EQ(result->num_recoveries, parameters.max_recoveries + 1U);
+
+  const Eigen::Matrix3d cap = largestUncertainty(parameters);
+
+  expectSameMatrix(result->increment_covariance, cap);
+  expectSameMatrix(result->accumulated_covariance, cap);
 }
 
 /**
@@ -1323,8 +1466,8 @@ TEST_P(UncappedCorrection, IsTheScaledInverseCurvatureAtTheAnswer)
 
   const Eigen::Matrix3d expected =
     scaledInverse(known, parameters.map_covariance_scale);
-  ASSERT_TRUE(reachesNoCap(expected, known, parameters.xy_bound,
-    parameters.t_bound)) << "a direction may reach the window cap:\n"
+  ASSERT_TRUE(reachesNoCap(expected, known, parameters.max_uncertainty_xy,
+    parameters.max_uncertainty_t)) << "a direction may reach the cap:\n"
     << expected;
 
   const Eigen::Matrix3d& actual = corrected->covariance->covariance;
@@ -1338,50 +1481,34 @@ INSTANTIATE_TEST_SUITE_P(Disturbances, UncappedCorrection,
   ::testing::Values(occluding(), misplacingMost()), disturbanceName);
 
 /**
- * @brief A correction whose factor lifts every direction past the window
+ * @brief A correction whose factor lifts every direction past the cap
  * keeps each eigenvector's variance at most a uniform spread over the
- * window along it, with `t_bound` for the heading, the expected values from
- * `cappedCovariance` on the curvature worked out as in the uncapped case.
+ * largest uncertainty along it, with `max_uncertainty_t` for the heading,
+ * the expected values from `cappedCovariance` on the curvature worked out
+ * as in the uncapped case.
  */
-TEST(MatchCovariance, AHeadingBeyondTheWindowTakesTheHeadingCap)
+TEST(MatchCovariance, AHeadingBeyondTheLargestUncertaintyTakesTheHeadingCap)
 {
-  const Scene scene = richRoom();
   Parameters parameters = defaultParameters();
   parameters.map_covariance_scale = kHeadingCappingScale;
 
-  const std::shared_ptr<const OccupancyGridMap> map = mapOf(scene);
-  ASSERT_NE(map, nullptr);
-  std::vector<double> scan =
-    map->ranges(scene.truth, kNumRays, scene.range_max_m);
-  occluding().disturb(scan);
+  expectTheHeadingCap(parameters);
+}
 
-  const std::expected<CorrectionResult, CorrectionError> corrected =
-    Corrector(parameters, map).correct(scan, kNearbyStart, scene.range_max_m,
-      kFullTurn_rad, kFirstRayAtMinusPi_rad);
-  ASSERT_TRUE(corrected.has_value());
-  const Pose answer = corrected->corrected;
+/**
+ * @brief The capped correction follows the largest uncertainty and not the
+ * restart bounds, with both restart bounds moved off their defaults, the
+ * expected values from `cappedCovariance` as in the case at the defaults
+ * (spec R14).
+ */
+TEST(MatchCovariance, TheHeadingCapFollowsTheLargestUncertainty)
+{
+  Parameters parameters = defaultParameters();
+  parameters.map_covariance_scale = kHeadingCappingScale;
+  parameters.xy_bound = kRestartBoundFactor * parameters.max_uncertainty_xy;
+  parameters.t_bound = kRestartBoundFactor * parameters.max_uncertainty_t;
 
-  const KnownCurvature known = knownCurvature(
-    [&](const Pose& pose)
-    {
-      return absoluteResiduals(scan, *map, pose, scene.range_max_m);
-    },
-    answer, scan, kStepFloorCells * map->resolution());
-
-  const Eigen::Matrix3d uncapped =
-    scaledInverse(known, parameters.map_covariance_scale);
-  const Eigen::Matrix3d expected = cappedCovariance(known,
-    parameters.map_covariance_scale, parameters.xy_bound,
-    parameters.t_bound);
-
-  ASSERT_GT(uncapped(2, 2), uniformVariance(parameters.t_bound))
-    << "the heading stays inside the window:\n" << uncapped;
-
-  const Eigen::Matrix3d& actual = corrected->covariance->covariance;
-  RecordProperty("largest_relative_difference",
-    scientific(largestRelativeDifference(actual, expected)));
-
-  expectSameMatrix(actual, expected, kKnownValueTolerance);
+  expectTheHeadingCap(parameters);
 }
 
 /**
@@ -1404,22 +1531,61 @@ TEST(MatchCovariance, AnOdometryStepIsTheScaledInverseCurvatureAtTheAnswer)
   ASSERT_EQ(result->num_recoveries, 0U);
   const Pose answer = result->increment;
 
-  const std::vector<std::pair<double, double>> ring = ringOf(keyframe_scan);
-  const double ring_spacing_m = meanOf(keyframe_scan) * kFullTurn_rad
-    / static_cast<double>(keyframe_scan.size());
-
-  const KnownCurvature known = knownCurvature(
-    [&](const Pose& pose) { return ringResiduals(scan, ring, pose); },
-    answer, scan, ring_spacing_m);
+  const KnownCurvature known =
+    odometryCurvature(keyframe_scan, scan, answer);
 
   ASSERT_GT(std::hypot(answer.x, answer.y), kHalfStep * known.steps(0))
     << "the answer lies within half a step of the keyframe";
 
   const Eigen::Matrix3d expected =
     scaledInverse(known, parameters.odometry_covariance_scale);
-  ASSERT_TRUE(reachesNoCap(expected, known, parameters.xy_bound,
-    parameters.t_bound)) << "a direction may reach the window cap:\n"
+  ASSERT_TRUE(reachesNoCap(expected, known, parameters.max_uncertainty_xy,
+    parameters.max_uncertainty_t)) << "a direction may reach the cap:\n"
     << expected;
+
+  const Eigen::Matrix3d& actual = result->increment_covariance;
+  RecordProperty("largest_relative_difference",
+    scientific(largestRelativeDifference(actual, expected)));
+
+  expectSameMatrix(actual, expected, kKnownValueTolerance);
+}
+
+/**
+ * @brief A capped odometry step follows the largest uncertainty and not the
+ * restart bounds, with both restart bounds moved off their defaults, the
+ * expected values from `cappedCovariance` on the curvature worked out as in
+ * the uncapped step (spec R14).
+ */
+TEST(MatchCovariance, TheOdometryCapFollowsTheLargestUncertainty)
+{
+  const auto scans = readScans("pure_translation_scans.csv");
+  const std::vector<double>& keyframe_scan = scans.at(0);
+  const std::vector<double>& scan = scans.at(1);
+  Parameters parameters = defaultParameters();
+  parameters.odometry_covariance_scale = kHeadingCappingScale;
+  parameters.xy_bound = kRestartBoundFactor * parameters.max_uncertainty_xy;
+  parameters.t_bound = kRestartBoundFactor * parameters.max_uncertainty_t;
+
+  Matcher matcher(parameters);
+  static_cast<void>(matcher.process(keyframe_scan));
+  const std::expected<MatchResult, MatchError> result = matcher.process(scan);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_EQ(result->num_recoveries, 0U);
+  const Pose answer = result->increment;
+
+  const KnownCurvature known =
+    odometryCurvature(keyframe_scan, scan, answer);
+
+  ASSERT_GT(std::hypot(answer.x, answer.y), kHalfStep * known.steps(0))
+    << "the answer lies within half a step of the keyframe";
+
+  const Eigen::Matrix3d uncapped =
+    scaledInverse(known, parameters.odometry_covariance_scale);
+  const Eigen::Matrix3d expected = cappedCovariance(known,
+    parameters.odometry_covariance_scale, parameters.max_uncertainty_xy,
+    parameters.max_uncertainty_t);
+  ASSERT_GT(largestRelativeDifference(uncapped, expected), kRelativeRounding)
+    << "no direction reaches the cap:\n" << uncapped;
 
   const Eigen::Matrix3d& actual = result->increment_covariance;
   RecordProperty("largest_relative_difference",
@@ -1559,8 +1725,8 @@ INSTANTIATE_TEST_SUITE_P(Placements, KeyframePlacement,
 /**
  * @brief A match that converges after its last allowed recovery, so that its
  * count exceeds the budget that it did not spend, carries the covariance of
- * the same match given spare recoveries and not the window, computed from
- * the parameters (spec R16).
+ * the same match given spare recoveries and not the spread over the largest
+ * uncertainty, computed from the parameters (spec R16).
  */
 TEST(MatchCovariance, AMatchThatConvergesOnItsLastRecoveryKeepsItsCurvature)
 {
@@ -1597,10 +1763,10 @@ TEST(MatchCovariance, AMatchThatConvergesOnItsLastRecoveryKeepsItsCurvature)
   expectSameMatrix(result->accumulated_covariance,
     twin_result->accumulated_covariance);
 
-  const double from_window = largestRelativeDifference(
-    result->increment_covariance, searchWindow(parameters));
-  RecordProperty("window_largest_relative_difference",
-    scientific(from_window));
-  EXPECT_GT(from_window, kRelativeRounding)
+  const double from_largest_uncertainty = largestRelativeDifference(
+    result->increment_covariance, largestUncertainty(parameters));
+  RecordProperty("largest_uncertainty_largest_relative_difference",
+    scientific(from_largest_uncertainty));
+  EXPECT_GT(from_largest_uncertainty, kRelativeRounding)
     << result->increment_covariance;
 }
