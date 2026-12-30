@@ -30,7 +30,6 @@
 #include <string_view>
 
 #include <geometry_msgs/msg/pose.hpp>
-#include <geometry_msgs/msg/pose_stamped.hpp>
 #include <geometry_msgs/msg/pose_with_covariance_stamped.hpp>
 #include <nav_msgs/msg/occupancy_grid.hpp>
 #include <nav_msgs/msg/odometry.hpp>
@@ -75,6 +74,25 @@ std::optional<Mode> modeFromName(const std::string& name);
 std::string_view nameOfMode(const Mode mode);
 
 /**
+ * @brief Where amelioration mode takes the covariance of a corrected pose
+ * from.
+ */
+enum class CovarianceSource
+{
+  copy,
+
+  estimate
+};
+
+/**
+ * @brief Parse a covariance source's name.
+ * @return the matching enumerator, or `std::nullopt` when `name` is neither
+ * `"copy"` nor `"estimate"`.
+ */
+std::optional<CovarianceSource> covarianceSourceFromName(
+  const std::string& name);
+
+/**
  * @brief Everything about this node that is a ROS concern.
  * Owns the parameters, the topics, the services and the transform broadcast,
  * and delegates every computation to Matcher or to Corrector.
@@ -110,9 +128,15 @@ private:
 
   void mapCallback(nav_msgs::msg::OccupancyGrid::ConstSharedPtr map);
 
+  /**
+   * @brief Publish the corrected pose, with the covariance that
+   * `covariance_source` picks: the one `estimate` carries, or
+   * `estimated_covariance` over x, y and yaw, which `estimate` requires.
+   */
   void publishCorrectedPose(
     const geometry_msgs::msg::PoseWithCovarianceStamped& estimate,
-    const Pose& corrected_base);
+    const Pose& corrected_base,
+    const std::optional<Eigen::Matrix3d>& estimated_covariance);
   void publishCorrectionTransforms(
     const Pose& estimated_base, const Pose& corrected_base,
     const rclcpp::Time& stamp);
@@ -217,7 +241,8 @@ private:
   std::mutex matcher_mutex_;
 
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odometry_publisher_;
-  rclcpp::Publisher<geometry_msgs::msg::PoseStamped>::SharedPtr pose_publisher_;
+  rclcpp::Publisher<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr
+    pose_publisher_;
   rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr path_publisher_;
 
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr clear_trajectory_service_;
@@ -264,6 +289,7 @@ private:
   Parameters parameters_;
 
   CastingMethod casting_method_{CastingMethod::ray_marching};
+  CovarianceSource covariance_source_{CovarianceSource::copy};
   int occupancy_threshold_{65};
 
   std::string correction_frame_id_;

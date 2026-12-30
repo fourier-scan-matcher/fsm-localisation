@@ -169,6 +169,11 @@ class GridReference
     const unsigned int num_rays,
     const double max_range) const = 0;
 
+  /**
+   * @brief The side of one cell, in metres.
+   */
+  virtual double resolution() const noexcept = 0;
+
   protected:
 
   GridReference() = default;
@@ -297,6 +302,12 @@ struct output_params
    * start.
    */
   bool start_outside_reference;
+
+  /**
+   * @brief The match stopped because a recovery was due and every recovery
+   * allowed was spent. Its pose is the one that called for the recovery.
+   */
+  bool recovery_budget_spent;
   std::vector< Pose > trajectory;
 
   double rc;
@@ -313,6 +324,7 @@ struct output_params
     intersections_times = 0;
     num_recoveries = 0;
     start_outside_reference = false;
+    recovery_budget_spent = false;
     rc = 0;
     tc = 0;
   };
@@ -3905,6 +3917,7 @@ class Match
 #ifdef FSM_LOCALISATION_TRACE
           Diagnostics::report("ERROR: MAXIMUM RECOVERIES");
 #endif
+          op->recovery_budget_spent = true;
           break;
         }
 

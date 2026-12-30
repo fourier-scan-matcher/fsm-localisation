@@ -69,6 +69,8 @@ const unsigned int kScanSize = 360U;
 
 const double kMaxRange = 100.0;
 
+const double kResolution_m = 0.05;
+
 const unsigned int kRecoverySeed = 12345U;
 
 const int kSiftTrialIterations = 2;
@@ -125,6 +127,11 @@ class RecordingRoom : public FSM::GridReference
       range = std::min(range, max_range);
 
     return found;
+  }
+
+  double resolution() const noexcept override
+  {
+    return kResolution_m;
   }
 
   unsigned int refusalCount() const

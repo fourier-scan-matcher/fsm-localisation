@@ -167,7 +167,7 @@ public:
   /**
    * @brief The grid's resolution, in metres a cell.
    */
-  double resolution() const noexcept;
+  double resolution() const noexcept override;
 
   /**
    * @brief The grid's width in cells.

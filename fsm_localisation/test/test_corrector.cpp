@@ -190,6 +190,11 @@ class OnePointOfFreeSpace : public FSM::GridReference
     return out;
   }
 
+  double resolution() const noexcept override
+  {
+    return kResolution;
+  }
+
   const std::set<std::pair<double, double>>& askedPositions() const
   {
     return asked_;

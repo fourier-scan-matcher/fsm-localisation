@@ -19,9 +19,11 @@
 // SOFTWARE.
 
 #include "fsm_localisation/fsm_localisation.hpp"
+#include "fsm_localisation/match_covariance.hpp"
 
 #include <algorithm>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <optional>
@@ -32,6 +34,16 @@ namespace fsm_localisation
 {
 namespace
 {
+/**
+ * @brief The smallest position step of the curvature of a correction, in
+ * cells of the map. A cast range can be off by up to one cell, since ray
+ * marching advances at least one cell a step.
+ */
+constexpr double kCurvatureStepCells = 2.0;
+
+/** @brief A whole turn, in radians. */
+constexpr double kFullTurn_rad = 2.0 * M_PI;
+
 FSM::input_params asInputParams(const Parameters& parameters)
 {
   FSM::input_params ip;
@@ -96,6 +108,15 @@ Eigen::Matrix3d scaledMotion(const Eigen::Matrix3d& motion, const double ratio)
   return FSM::Utils::computeTransform(
     Pose{ratio * (c * vx - d * vy), ratio * (d * vx + c * vy), turned},
     Eigen::Matrix3d::Identity());
+}
+
+/**
+ * @brief The mean distance between neighbouring points of the ring that
+ * `FSM::Utils::scan2points` makes of `scan` over a whole turn, in metres.
+ */
+double ringPointSpacing(const std::span<const double> scan)
+{
+  return meanRange(scan) * kFullTurn_rad / static_cast<double>(scan.size());
 }
 
 std::optional<std::vector<double>> reduceScan(
@@ -181,6 +202,16 @@ std::string validate(const Parameters& parameters)
     return "max_turn_rate must be a finite number and not negative, got "
       + std::to_string(parameters.max_turn_rate);
 
+  if (!isFinite(parameters.map_covariance_scale)
+    || !(parameters.map_covariance_scale > 0.0))
+    return "map_covariance_scale must be a finite number greater than zero, "
+      "got " + std::to_string(parameters.map_covariance_scale);
+
+  if (!isFinite(parameters.odometry_covariance_scale)
+    || !(parameters.odometry_covariance_scale > 0.0))
+    return "odometry_covariance_scale must be a finite number greater than "
+      "zero, got " + std::to_string(parameters.odometry_covariance_scale);
+
   if (parameters.ray_search != "angular" && parameters.ray_search != "windowed")
     return "ray_search must be \"angular\" or \"windowed\", got \""
       + parameters.ray_search + "\"";
@@ -233,18 +264,35 @@ Corrector::correct(std::span<const double> ranges, const Pose& estimate,
     return std::unexpected(CorrectionError::first_cast_entirely_at_max_range);
   }
 
-  const FSM::MatchOutput match = FSM::Match::fmt(*scan, estimate,
-    FSM::Reference(*map_, range_max, aperture, first_ray_angle),
+  const FSM::Reference reference(*map_, range_max, aperture, first_ray_angle);
+
+  const FSM::MatchOutput match = FSM::Match::fmt(*scan, estimate, reference,
     FSM::DFTUtils::forwardPlan(match_size),
     FSM::DFTUtils::inversePlan(match_size), input_parameters);
 
   if (match.op.num_recoveries > parameters_.max_recoveries)
     return std::unexpected(CorrectionError::recovery_budget_exhausted);
 
+  const std::chrono::high_resolution_clock::time_point estimate_start =
+    std::chrono::high_resolution_clock::now();
+
+  const std::optional<CurvatureCovariance> covariance =
+    parameters_.estimate_map_covariance
+    ? std::optional<CurvatureCovariance>(estimateCurvatureCovariance(*scan,
+      match.pose, reference, input_parameters.ray_search,
+      kCurvatureStepCells * map_->resolution(), parameters_.xy_bound,
+      parameters_.t_bound, parameters_.map_covariance_scale))
+    : std::nullopt;
+
+  const std::chrono::duration<double> estimate_time = covariance
+    ? std::chrono::high_resolution_clock::now() - estimate_start
+    : std::chrono::duration<double>::zero();
+
   return CorrectionResult{
     match.pose,
-    match.op.exec_time,
-    match.op.num_recoveries};
+    match.op.exec_time + estimate_time.count(),
+    match.op.num_recoveries,
+    covariance};
 }
 
 Matcher::Matcher(const Parameters& parameters)
@@ -261,6 +309,11 @@ Matcher::Matcher(const Parameters& parameters)
 Pose Matcher::accumulatedPose() const
 {
   return poseOf(accumulated_);
+}
+
+Eigen::Matrix3d Matcher::accumulatedCovariance() const
+{
+  return accumulated_covariance_;
 }
 
 bool Matcher::isPlausible(const Pose& motion, const double elapsed) const
@@ -287,6 +340,7 @@ Eigen::Matrix3d Matcher::predictedMotion(
 
 void Matcher::clearTrajectory()
 {
+  placeCovariances(Pose{}, Eigen::Matrix3d::Zero());
   trajectory_.clear();
   keyframe_ = accumulated_.inverse() * keyframe_;
   accumulated_ = Eigen::Matrix3d::Identity();
@@ -389,6 +443,32 @@ Matcher::process(std::span<const double> ranges,
   if (elapsed && !isPlausible(poseOf(increment), *elapsed))
     return std::unexpected(MatchError::implausible_motion);
 
+  const std::chrono::high_resolution_clock::time_point estimate_start =
+    std::chrono::high_resolution_clock::now();
+
+  const Eigen::Matrix3d match_covariance = match.op.recovery_budget_spent
+    ? searchWindowCovariance(parameters_.xy_bound, parameters_.t_bound)
+    : estimateCurvatureCovariance(scan, match.pose, reference_points,
+      input_parameters.ray_search, ringPointSpacing(reference_scan_),
+      parameters_.xy_bound, parameters_.t_bound,
+      parameters_.odometry_covariance_scale).covariance;
+
+  const std::chrono::duration<double> estimate_time =
+    std::chrono::high_resolution_clock::now() - estimate_start;
+  execution_time += estimate_time.count();
+
+  const Pose last_from_keyframe = poseOf(keyframe_.inverse() * accumulated_);
+
+  const Eigen::Matrix3d increment_covariance = matched_against_previous
+    ? match_covariance
+    : composedCovariance(poseOf(accumulated_.inverse() * keyframe_),
+      inverseCovariance(last_from_keyframe, last_match_covariance_),
+      match.pose, match_covariance);
+
+  accumulated_covariance_ = composedCovariance(poseOf(keyframe_),
+    keyframe_covariance_, match.pose, match_covariance);
+  last_match_covariance_ = match_covariance;
+
   accumulated_ = matched;
   trajectory_.push_back(accumulatedPose());
 
@@ -408,6 +488,8 @@ Matcher::process(std::span<const double> ranges,
   {
     reference_scan_ = std::move(scan);
     keyframe_ = accumulated_;
+    keyframe_covariance_ = accumulated_covariance_;
+    last_match_covariance_ = Eigen::Matrix3d::Zero();
   }
 
   return MatchResult{
@@ -417,15 +499,44 @@ Matcher::process(std::span<const double> ranges,
     match.op.num_recoveries,
     match.op.rc,
     match.op.tc,
-    wheels_left_out};
+    wheels_left_out,
+    increment_covariance,
+    accumulated_covariance_};
 }
 
 void Matcher::setInitialPose(const Pose& pose)
 {
+  setInitialPose(pose, Eigen::Matrix3d::Zero());
+}
+
+void Matcher::setInitialPose(const Pose& pose,
+  const Eigen::Matrix3d& covariance)
+{
+  placeCovariances(pose, covariance);
+
   const Eigen::Matrix3d keyframe_from_last = accumulated_.inverse() * keyframe_;
   accumulated_ =
     FSM::Utils::computeTransform(pose, Eigen::Matrix3d::Identity());
   keyframe_ = accumulated_ * keyframe_from_last;
+}
+
+/**
+ * @details The keyframe lies at `k`, the inverse of the last matched scan's
+ * pose relative to the keyframe, from the last scan. Its covariance is that
+ * of `k` composed onto `pose`. While the last matched scan is the keyframe,
+ * `k` is the identity with no covariance, and the keyframe takes
+ * `covariance` as it is.
+ */
+void Matcher::placeCovariances(const Pose& pose,
+  const Eigen::Matrix3d& covariance)
+{
+  const Pose last_from_keyframe = poseOf(keyframe_.inverse() * accumulated_);
+  const Pose keyframe_from_last = poseOf(accumulated_.inverse() * keyframe_);
+
+  keyframe_covariance_ = composedCovariance(pose, covariance,
+    keyframe_from_last,
+    inverseCovariance(last_from_keyframe, last_match_covariance_));
+  accumulated_covariance_ = covariance;
 }
 
 }

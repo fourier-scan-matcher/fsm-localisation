@@ -45,6 +45,8 @@
 
 namespace
 {
+const double kResolution_m = 0.05;
+
 class EntirelyBlockedGrid : public FSM::GridReference
 {
  public:
@@ -58,6 +60,11 @@ class EntirelyBlockedGrid : public FSM::GridReference
     const FSM::Pose&, const unsigned int, const double) const override
   {
     return {};
+  }
+
+  double resolution() const noexcept override
+  {
+    return kResolution_m;
   }
 };
 

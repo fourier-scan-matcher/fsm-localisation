@@ -33,6 +33,7 @@
 #include <Eigen/Geometry>
 
 #include "fsm_localisation/fsm_core.hpp"
+#include "fsm_localisation/match_covariance.hpp"
 
 namespace fsm_localisation
 {
@@ -106,6 +107,24 @@ struct Parameters
    */
   double max_turn_rate{0.0};
 
+  /**
+   * @brief The factor the covariance of a correction against the map is
+   * multiplied by.
+   */
+  double map_covariance_scale{1.0};
+
+  /**
+   * @brief Corrections only. Estimate the covariance of each correction
+   * against the map. Without it a correction carries no covariance.
+   */
+  bool estimate_map_covariance{false};
+
+  /**
+   * @brief Odometry only. The factor the covariance of a match against the
+   * keyframe is multiplied by.
+   */
+  double odometry_covariance_scale{1.0};
+
   int occupancy_threshold{65};
 
   std::string map_scan_method{"ray_marching"};
@@ -137,6 +156,18 @@ struct MatchResult
    * no result, so that this one started without it.
    */
   bool wheels_left_out{false};
+
+  /**
+   * @brief The covariance of `increment` over x, y and heading, in metres
+   * and radians squared.
+   */
+  Eigen::Matrix3d increment_covariance{Eigen::Matrix3d::Zero()};
+
+  /**
+   * @brief The covariance of `accumulated` over x, y and heading, in metres
+   * and radians squared.
+   */
+  Eigen::Matrix3d accumulated_covariance{Eigen::Matrix3d::Zero()};
 };
 
 /**
@@ -167,6 +198,13 @@ struct CorrectionResult
 
   double execution_time{0.0};
   unsigned int num_recoveries{0};
+
+  /**
+   * @brief The covariance of `corrected` in the frame the map is given in,
+   * and the numbers it was made from. Empty unless
+   * `Parameters::estimate_map_covariance` asked for it.
+   */
+  std::optional<CurvatureCovariance> covariance;
 };
 
 /**
@@ -346,7 +384,9 @@ public:
   /**
    * @brief Forget the trajectory and return the accumulated pose to the origin.
    * The keyframe is kept where it lies relative to the last scan, so the next
-   * scan still produces an increment.
+   * scan still produces an increment. The accumulated covariance returns to
+   * zero, and the keyframe keeps the covariance of its place relative to the
+   * last scan.
    */
   void clearTrajectory();
 
@@ -357,14 +397,27 @@ public:
   void forgetMotion();
 
   /**
-   * @brief Place the accumulated pose at an arbitrary starting point.
-   * The keyframe moves with it, keeping where it lies relative to the last
-   * scan.
+   * @brief Place the accumulated pose at an arbitrary starting point, known
+   * exactly. The keyframe moves with it, keeping where it lies relative to
+   * the last scan.
    */
   void setInitialPose(const Pose& pose);
 
+  /**
+   * @brief Place the accumulated pose at an arbitrary starting point with
+   * the covariance it is known to. The keyframe moves with it, keeping where
+   * it lies relative to the last scan, and takes that covariance carried to
+   * its place.
+   */
+  void setInitialPose(const Pose& pose, const Eigen::Matrix3d& covariance);
+
   const Parameters& parameters() const { return parameters_; }
   Pose accumulatedPose() const;
+
+  /**
+   * @brief The covariance of the accumulated pose over x, y and heading.
+   */
+  Eigen::Matrix3d accumulatedCovariance() const;
   const std::vector<Pose>& trajectory() const { return trajectory_; }
   unsigned int scansSeen() const { return scans_seen_; }
 
@@ -389,6 +442,13 @@ private:
    */
   bool isPlausible(const Pose& motion, double elapsed) const;
 
+  /**
+   * @brief Give the accumulated pose the covariance `covariance` at `pose`,
+   * and the keyframe that covariance carried to where the keyframe lies
+   * relative to the last scan. Reads the poses before they move.
+   */
+  void placeCovariances(const Pose& pose, const Eigen::Matrix3d& covariance);
+
   Parameters parameters_;
 
   std::size_t match_size_{0};
@@ -402,6 +462,18 @@ private:
 
   /** @brief Whether the keyframe is the scan before the next one. */
   bool keyframe_is_previous_{true};
+
+  /** @brief The covariance of `keyframe_` over x, y and heading. */
+  Eigen::Matrix3d keyframe_covariance_{Eigen::Matrix3d::Zero()};
+
+  /** @brief The covariance of `accumulated_` over x, y and heading. */
+  Eigen::Matrix3d accumulated_covariance_{Eigen::Matrix3d::Zero()};
+
+  /**
+   * @brief The covariance of the last matched scan's pose relative to the
+   * keyframe. Zero while that scan is the keyframe.
+   */
+  Eigen::Matrix3d last_match_covariance_{Eigen::Matrix3d::Zero()};
 
   /**
    * @brief The motion from the scan before the last one to the last one, when

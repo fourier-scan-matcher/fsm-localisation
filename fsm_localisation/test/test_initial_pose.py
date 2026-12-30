@@ -38,6 +38,15 @@ import math
 import time
 import unittest
 
+from fsm_covariance_test_support import (
+    added,
+    as_covariance,
+    blocks_agree,
+    carried_from_base,
+    planar_block,
+    stamp_of,
+    turned,
+)
 from fsm_localisation_test_support import (
     build_scan,
     FIRST_STAMP,
@@ -54,6 +63,13 @@ import launch_testing.actions
 import pytest
 import rclpy
 from std_srvs.srv import Trigger
+
+INITIAL_POSE = (3.0, 2.5, 0.3)
+INITIAL_COVARIANCE = ((0.04, 0.01, 0.005),
+                      (0.01, 0.09, -0.004),
+                      (0.005, -0.004, 0.01))
+
+STAMPS_AFTER_THE_OTHER_CASES = ((1700000001, 0), (1700000001, 100000000))
 
 
 def pose_without_a_heading():
@@ -158,8 +174,8 @@ class TestInitialPose(unittest.TestCase):
                            'the node published no pose to examine')
 
         for published in self.harness.poses:
-            position = published.pose.position
-            orientation = published.pose.orientation
+            position = published.pose.pose.position
+            orientation = published.pose.pose.orientation
             for name, value in (('position.x', position.x),
                                 ('position.y', position.y),
                                 ('orientation.x', orientation.x),
@@ -204,6 +220,53 @@ class TestInitialPose(unittest.TestCase):
         message.pose.pose.orientation.w = 1.0
         served = self.answer_of(waiting, message)
         self.assertTrue(served.success, served.message)
+
+    def test_the_estimate_covariance_starts_from_the_initial_pose_message(
+            self):
+        """
+        Carry the initial pose message's covariance into the first pose.
+
+        The expected block is that covariance carried from the initial pose
+        to the published one, plus the step's own covariance from the
+        odometry turned by the initial heading. INITIAL_COVARIANCE is
+        made up, with every x, y and yaw term nonzero.
+        """
+        self.harness.call('stop')
+        self.harness.call('clear_estimated_trajectory')
+
+        message = PoseWithCovarianceStamped()
+        message.pose.pose.position.x = INITIAL_POSE[0]
+        message.pose.pose.position.y = INITIAL_POSE[1]
+        message.pose.pose.orientation.z = math.sin(INITIAL_POSE[2] / 2.0)
+        message.pose.pose.orientation.w = math.cos(INITIAL_POSE[2] / 2.0)
+        message.pose.covariance = as_covariance(INITIAL_COVARIANCE)
+        response = self.offer(message)
+        self.assertTrue(response.success, response.message)
+
+        self.harness.call('start')
+        self.harness.clear()
+        for stamp, pose in zip(STAMPS_AFTER_THE_OTHER_CASES,
+                               ((3.0, 2.5, 0.0), (3.02, 2.5, 0.0))):
+            self.harness.publish(build_scan(stamp, pose))
+            self.harness.spin()
+
+        self.assertGreater(len(self.harness.poses), 0,
+                           'the node published no pose to examine')
+        published = self.harness.poses[0]
+        steps = [odometry for odometry in self.harness.odometry
+                 if stamp_of(odometry) == stamp_of(published)]
+        self.assertEqual(len(steps), 1)
+
+        position = (published.pose.pose.position.x,
+                    published.pose.pose.position.y)
+        expected = added(
+            carried_from_base(INITIAL_COVARIANCE, INITIAL_POSE, position),
+            turned(planar_block(steps[0].pose.covariance), INITIAL_POSE[2]))
+        block = planar_block(published.pose.covariance)
+
+        self.assertTrue(blocks_agree(block, expected),
+                        'published %r where %r was expected'
+                        % (block, expected))
 
 
 @launch_testing.post_shutdown_test()

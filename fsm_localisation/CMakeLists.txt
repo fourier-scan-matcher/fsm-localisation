@@ -42,7 +42,8 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(FFTW3 REQUIRED IMPORTED_TARGET fftw3)
 
 add_library(fsm_localisation_core SHARED
-  src/fsm_localisation/fsm_localisation.cpp)
+  src/fsm_localisation/fsm_localisation.cpp
+  src/fsm_localisation/match_covariance.cpp)
 
 target_include_directories(fsm_localisation_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -98,7 +99,8 @@ if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
 
   add_library(fsm_localisation_core_exact OBJECT
-    src/fsm_localisation/fsm_localisation.cpp)
+    src/fsm_localisation/fsm_localisation.cpp
+    src/fsm_localisation/match_covariance.cpp)
 
   target_include_directories(fsm_localisation_core_exact PUBLIC
     ${CMAKE_CURRENT_SOURCE_DIR}/include)
@@ -159,6 +161,10 @@ if(BUILD_TESTING)
   ament_add_gtest(test_fsm_localisation_keyframes
     test/test_keyframes.cpp)
 
+  ament_add_gtest(test_fsm_localisation_match_covariance
+    test/test_match_covariance.cpp
+    TIMEOUT 120)
+
   ament_add_gtest(test_fsm_localisation_liveness_guards
     test/test_liveness_guards.cpp
     TIMEOUT 10)
@@ -212,6 +218,10 @@ if(BUILD_TESTING)
 
   add_launch_test(test/test_amelioration_startup.py TIMEOUT 300
     ENV ROS_DOMAIN_ID=76
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/test)
+
+  add_launch_test(test/test_amelioration_covariance.py TIMEOUT 300
+    ENV ROS_DOMAIN_ID=88
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}/test)
 
   add_launch_test(test/test_both_modes.py TIMEOUT 300
@@ -268,6 +278,7 @@ if(BUILD_TESTING)
   endforeach()
 
   foreach(test_target test_fsm_localisation_corrector
+                      test_fsm_localisation_match_covariance
                       test_fsm_localisation_occupancy_grid_map
                       test_fsm_localisation_ray_casting
                       test_fsm_localisation_reference_agreement)
@@ -277,6 +288,11 @@ if(BUILD_TESTING)
         fsm_localisation_grid_exact)
     endif()
   endforeach()
+
+  if(TARGET test_fsm_localisation_match_covariance)
+    target_compile_definitions(test_fsm_localisation_match_covariance PRIVATE
+      FSM_LOCALISATION_TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/test/fixtures")
+  endif()
 endif()
 
 install(TARGETS

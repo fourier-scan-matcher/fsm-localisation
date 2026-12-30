@@ -42,7 +42,8 @@
 
     # Where the node can read a pose to start from. This topic is optional.
     # Without an initial pose the path starts at x = 0, y = 0 and a heading of
-    # 0.
+    # 0. The node also takes the covariance of that message over x, y and
+    # yaw, and the covariance of the path starts from it.
     initial_pose_topic: "/amcl_pose"
 
     # Where the node publishes its three results.
@@ -255,6 +256,18 @@
     # has no limit, because the time between the two is not known.
     max_speed:     0.0
     max_turn_rate: 0.0
+
+    # --------------------------------------------------------------------------
+    # Covariance
+    # --------------------------------------------------------------------------
+    # The factor that the covariance of each match is multiplied by, before
+    # the node publishes it on lo_topic and adds it up on pose_estimate_topic.
+    # It must be greater than 0. With 1 the node publishes the covariance as
+    # the node estimates it from the match. A direction whose variance is
+    # that of the search window is not multiplied. A match that spent its
+    # recovery budget takes the window variance in every direction, and it
+    # is not multiplied either.
+    odometry_covariance_scale: 1.0
 
     # --------------------------------------------------------------------------
     # Node behaviour

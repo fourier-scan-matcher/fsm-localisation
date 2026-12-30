@@ -29,7 +29,6 @@ import math
 import time
 
 from geometry_msgs.msg import (
-    PoseStamped,
     PoseWithCovarianceStamped,
     TransformStamped,
 )
@@ -146,7 +145,8 @@ class Harness(Node):
 
         self.create_subscription(Odometry, '/fsm_localisation/lo',
                                  self.odometry.append, qos)
-        self.create_subscription(PoseStamped, '/fsm_localisation/pose_estimate',
+        self.create_subscription(PoseWithCovarianceStamped,
+                                 '/fsm_localisation/pose_estimate',
                                  self.poses.append, qos)
         self.create_subscription(Path, '/fsm_localisation/path_estimate',
                                  self.paths.append, qos)
