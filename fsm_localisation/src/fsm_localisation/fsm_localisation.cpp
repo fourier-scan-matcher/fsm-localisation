@@ -34,13 +34,6 @@ namespace fsm_localisation
 {
 namespace
 {
-/**
- * @brief The smallest position step of the curvature of a correction, in
- * cells of the map. A cast range can be off by up to one cell, since ray
- * marching advances at least one cell a step.
- */
-constexpr double kCurvatureStepCells = 2.0;
-
 FSM::input_params asInputParams(const Parameters& parameters)
 {
   FSM::input_params ip;

@@ -33,6 +33,13 @@ namespace fsm_localisation
 inline constexpr double kFullTurn_rad = 2.0 * M_PI;
 
 /**
+ * @brief The smallest position step of the curvature of a correction, in
+ * cells of the map. A cast range can be off by up to one cell, since ray
+ * marching advances at least one cell a step.
+ */
+inline constexpr double kCurvatureStepCells = 2.0;
+
+/**
  * @brief The covariance of one match over x, y and heading, and the numbers
  * it was made from.
  */
