@@ -57,12 +57,60 @@ constexpr double kUniformSpreadVarianceDivisor = 3.0;
 constexpr double kEveryRayIncluded_m = std::numeric_limits<double>::max();
 
 /**
- * @brief The difference of `scan` less the ranges cast from `reference` at
- * `pose`, one a ray, in metres.
+ * @brief The angle of a ring's first point from its origin, in radians, as
+ * `FSM::Utils::scan2points` places it over a whole turn.
  */
-std::vector<double> residualsAt(const std::span<const double> scan,
-  const FSM::Pose& pose, const FSM::Reference& reference,
-  const FSM::RaySearch ray_search)
+constexpr double kFirstRingPointAngle_rad = -M_PI;
+
+/**
+ * @brief The residuals of `scan` at one pose, and which of its rays the
+ * error at that pose keeps.
+ */
+struct Cast
+{
+  /**
+   * @brief `scan` less the ranges cast from the reference at the pose, one
+   * a ray, in metres.
+   */
+  std::vector<double> residuals;
+
+  /** @brief One entry a ray, nonzero where the error keeps the ray. */
+  std::vector<char> kept;
+};
+
+/**
+ * @brief Whether `point`, on a ring made over a whole turn around the
+ * origin, lies on a segment whose two ends both hit something.
+ * @param point where a ray meets the ring, in the ring's frame.
+ * @param ring_hit_nothing one entry a point of the ring, nonzero where the
+ * point hit nothing.
+ */
+bool liesBetweenHits(const std::pair<double, double>& point,
+  const std::span<const char> ring_hit_nothing)
+{
+  const auto points =
+    static_cast<std::ptrdiff_t>(ring_hit_nothing.size());
+  const double turned =
+    std::atan2(point.second, point.first) - kFirstRingPointAngle_rad;
+  const auto segment = static_cast<std::ptrdiff_t>(std::floor(
+    turned * static_cast<double>(points) / kFullTurn_rad));
+  const std::ptrdiff_t first = (segment % points + points) % points;
+  const std::ptrdiff_t second = (first + 1) % points;
+
+  return !ring_hit_nothing[static_cast<std::size_t>(first)]
+    && !ring_hit_nothing[static_cast<std::size_t>(second)];
+}
+
+/**
+ * @brief The difference of `scan` less the ranges cast from `reference` at
+ * `pose`, one a ray, in metres, and which rays the error keeps there: those
+ * that hit something and whose cast meets a ring `reference` between two
+ * points that hit something.
+ */
+Cast castAt(const std::span<const double> scan, const FSM::Pose& pose,
+  const FSM::Reference& reference, const FSM::RaySearch ray_search,
+  const std::span<const char> scan_hit_nothing,
+  const std::span<const char> ring_hit_nothing)
 {
   const std::vector<std::pair<double, double>> intersections =
     FSM::X::find(pose, reference, static_cast<unsigned int>(scan.size()),
@@ -71,8 +119,28 @@ std::vector<double> residualsAt(const std::span<const double> scan,
   const std::vector<double> cast =
     FSM::Utils::points2scan(intersections, pose);
 
-  return FSM::Utils::diffScansPerRay(scan, cast, kEveryRayIncluded_m)
-         .diff_true;
+  std::vector<char> kept(scan.size());
+  for (std::size_t i = 0; i < scan.size(); i++)
+    kept[i] = (scan_hit_nothing.empty() || !scan_hit_nothing[i])
+      && (ring_hit_nothing.empty()
+        || liesBetweenHits(intersections[i], ring_hit_nothing));
+
+  return Cast{
+    FSM::Utils::diffScansPerRay(scan, cast, kEveryRayIncluded_m).diff_true,
+    std::move(kept)};
+}
+
+/**
+ * @brief The entries of `values` that `kept` marks, in their order.
+ */
+std::vector<double> keptOf(const std::span<const double> values,
+  const std::vector<char>& kept)
+{
+  std::vector<double> chosen;
+  for (std::size_t i = 0; i < values.size(); i++)
+    if (kept[i])
+      chosen.push_back(values[i]);
+  return chosen;
 }
 
 /**
@@ -125,14 +193,18 @@ double meanRange(const std::span<const double> scan)
 
 /**
  * @details The error is the matcher's own translation criterion, the mean
- * absolute residual over all rays, cast as `FSM::Translation::tff` casts it.
- * It is evaluated at the answer and at 12 poses moved one step from it:
- * forward and back along each axis, and forward and back along each pair of
- * axes together. Central differences of these give its curvature in step
- * units.
+ * absolute residual, cast as `FSM::Translation::tff` casts it. It is
+ * evaluated at the answer and at 12 poses moved one step from it: forward
+ * and back along each axis, and forward and back along each pair of axes
+ * together. Central differences of these give its curvature in step units.
+ * At each of the 13 poses the mean is over the rays kept there. A ray is
+ * left out where it hit nothing, or where its cast meets the ring between
+ * two points of which one hit nothing. Where no ray is kept at some pose,
+ * every direction takes the largest uncertainty.
  * The position step is the larger of `step_floor_xy` and the median absolute
- * residual at the answer. The heading step moves the scan's mean ray end as
- * far as the position step moves it.
+ * residual at the answer. The heading step moves the mean ray end of the
+ * scan as far as the position step moves it. The median, the mean ray end
+ * and the count within a step are over the rays kept at the answer.
  * Each eigenvector of the curvature takes the variance `scale_factor` times
  * the scale over its eigenvalue, the scale being the position step over the
  * count of rays whose residual lies within it. The variance never exceeds
@@ -148,15 +220,27 @@ CurvatureCovariance estimateCurvatureCovariance(
   const double step_floor_xy,
   const double max_uncertainty_xy,
   const double max_uncertainty_t,
-  const double scale_factor)
+  const double scale_factor,
+  const std::span<const char> scan_hit_nothing,
+  const std::span<const char> ring_hit_nothing)
 {
+  const CurvatureCovariance largest{
+    largestUncertaintyCovariance(max_uncertainty_xy, max_uncertainty_t),
+    std::numeric_limits<double>::infinity(), 0.0, 0.0};
+
+  const Cast at_answer = castAt(scan, pose, reference, ray_search,
+    scan_hit_nothing, ring_hit_nothing);
   const std::vector<double> residuals =
-    residualsAt(scan, pose, reference, ray_search);
+    keptOf(at_answer.residuals, at_answer.kept);
+
+  if (residuals.empty())
+    return largest;
 
   const double error_at_answer = meanAbsolute(residuals);
 
   const double step_xy = std::max(step_floor_xy, medianAbsolute(residuals));
-  const double step_heading = step_xy / meanRange(scan);
+  const double step_heading =
+    step_xy / meanRange(keptOf(scan, at_answer.kept));
   const Eigen::Vector3d steps(step_xy, step_xy, step_heading);
 
   const auto within_step = std::ranges::count_if(residuals,
@@ -169,12 +253,24 @@ CurvatureCovariance estimateCurvatureCovariance(
     ? step_xy / static_cast<double>(within_step)
     : std::numeric_limits<double>::infinity();
 
+  bool every_pose_keeps_a_ray = true;
+
   const auto errorAt = [&](const Eigen::Vector3d& offset_in_steps)
     {
       const Eigen::Vector3d offset = offset_in_steps.cwiseProduct(steps);
       const FSM::Pose moved{
         pose.x + offset(0), pose.y + offset(1), pose.t + offset(2)};
-      return meanAbsolute(residualsAt(scan, moved, reference, ray_search));
+      const Cast cast = castAt(scan, moved, reference, ray_search,
+        scan_hit_nothing, ring_hit_nothing);
+      const std::vector<double> kept = keptOf(cast.residuals, cast.kept);
+
+      if (kept.empty())
+      {
+        every_pose_keeps_a_ray = false;
+        return std::numeric_limits<double>::quiet_NaN();
+      }
+
+      return meanAbsolute(kept);
     };
 
   std::array<double, kAxes> forward{};
@@ -200,6 +296,9 @@ CurvatureCovariance estimateCurvatureCovariance(
       curvature(i, j) = mixed;
       curvature(j, i) = mixed;
     }
+
+  if (!every_pose_keeps_a_ray)
+    return largest;
 
   const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> solver(curvature);
   const Eigen::Matrix3d& directions = solver.eigenvectors();

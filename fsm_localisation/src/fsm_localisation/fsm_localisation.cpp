@@ -41,9 +41,6 @@ namespace
  */
 constexpr double kCurvatureStepCells = 2.0;
 
-/** @brief A whole turn, in radians. */
-constexpr double kFullTurn_rad = 2.0 * M_PI;
-
 FSM::input_params asInputParams(const Parameters& parameters)
 {
   FSM::input_params ip;
@@ -137,6 +134,30 @@ std::optional<std::vector<double>> reduceScan(
   scan = FSM::DatasetUtils::interpolateRanges(scan);
 
   return FSM::Utils::subsampleScan(scan, match_size, ray_search);
+}
+
+/**
+ * @brief Which rays of `ranges` reduced to `match_size` rays hit nothing,
+ * read before `reduceScan` fills them, one entry a reduced ray.
+ * @details A raw ray hit nothing where `isValidRange` refuses its range. A
+ * reduced ray is cast between two neighbouring raw rays, or along one of
+ * them, and hit nothing where any of those raw rays did.
+ */
+std::vector<char> raysThatHitNothing(const std::span<const double> ranges,
+  const std::size_t match_size)
+{
+  const std::size_t raw = ranges.size();
+
+  std::vector<char> hit_nothing(match_size);
+  for (std::size_t j = 0; j < match_size; j++)
+  {
+    const std::size_t before = j * raw / match_size;
+    const bool between = j * raw % match_size != 0;
+
+    hit_nothing[j] = !isValidRange(ranges[before % raw])
+      || (between && !isValidRange(ranges[(before + 1) % raw]));
+  }
+  return hit_nothing;
 }
 
 }
@@ -380,12 +401,15 @@ Matcher::process(std::span<const double> ranges,
     return std::unexpected(MatchError::scan_entirely_invalid);
 
   std::vector<double> scan = std::move(*reduced);
+  std::vector<char> scan_hit_nothing =
+    raysThatHitNothing(ranges, match_size_);
 
   scans_seen_++;
 
   if (reference_scan_.empty())
   {
     reference_scan_ = std::move(scan);
+    reference_hit_nothing_ = std::move(scan_hit_nothing);
     last_stamp_ = stamp;
     return std::unexpected(MatchError::no_reference_yet);
   }
@@ -463,7 +487,8 @@ Matcher::process(std::span<const double> ranges,
     : estimateCurvatureCovariance(scan, match.pose, reference_points,
       input_parameters.ray_search, ringPointSpacing(reference_scan_),
       parameters_.max_uncertainty_xy, parameters_.max_uncertainty_t,
-      parameters_.odometry_covariance_scale).covariance;
+      parameters_.odometry_covariance_scale, scan_hit_nothing,
+      reference_hit_nothing_).covariance;
 
   const std::chrono::duration<double> estimate_time =
     std::chrono::high_resolution_clock::now() - estimate_start;
@@ -499,6 +524,7 @@ Matcher::process(std::span<const double> ranges,
   if (keyframe_is_previous_)
   {
     reference_scan_ = std::move(scan);
+    reference_hit_nothing_ = std::move(scan_hit_nothing);
     keyframe_ = accumulated_;
     keyframe_covariance_ = accumulated_covariance_;
     last_match_covariance_ = Eigen::Matrix3d::Zero();

@@ -40,6 +40,7 @@
 #include <format>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <numeric>
 #include <optional>
@@ -200,6 +201,48 @@ const double kOpenedNicheGap_m = 0.1;
 const double kOpenRange_m = 3.0;
 const double kConvergingNicheGap_m = 0.25;
 const unsigned int kSpareRecoveries = 5U;
+
+/**
+ * @brief The half width of an odometry corridor along x, in metres. Its
+ * rays reach the walls within `kOpenCorridorRangeMax_m` and hit nothing
+ * beyond it, so both ends of the corridor stay open.
+ */
+const double kOdometryCorridorHalfWidth_m = 1.0;
+
+/**
+ * @brief How many times its cap the uncapped variance along the least
+ * curved direction of a step is made to be, so that the cap binds there.
+ */
+const double kCapOvershoot = 10.0;
+
+/** @brief The one ray of a scan that hits something, and its range. */
+const std::size_t kLoneRay = 0U;
+const double kLoneRayRange_m = 1.0;
+
+/**
+ * @brief The motion of the second scan from the first, and of the third
+ * from the second, in the rich room.
+ */
+const Pose kSecondScanMotion{0.04, -0.03, 0.02};
+const Pose kThirdScanMotion{-0.03, 0.05, -0.03};
+
+/**
+ * @brief The first ray and the count of the rays that hit nothing in the
+ * second scan and in the third, in rays of a turn of `kNumRays`.
+ */
+const std::size_t kSecondOpeningFirstRay = 36U;
+const std::size_t kSecondOpeningRays = 36U;
+const std::size_t kThirdMissesFirstRay = 200U;
+const std::size_t kThirdMissesRays = 25U;
+
+/**
+ * @brief A keyframe distance and angle at which every scan becomes the
+ * keyframe of the next.
+ */
+const double kEveryScanAKeyframe = 0.0;
+
+/** @brief How many raw rays a scan has for each ray it is reduced to. */
+const std::size_t kRawRaysPerReducedRay = 2U;
 
 struct Pillar
 {
@@ -769,14 +812,15 @@ std::vector<std::pair<double, double>> ringOf(const std::vector<double>& scan)
 
 /**
  * @brief The absolute differences between `scan` and the distances from
- * `pose` to where its rays meet `ring`, found by `FSM::X::find` with the
- * default angular ray search, one a ray, in metres.
+ * `pose` to where its rays meet `ring`, found by `FSM::X::find` with
+ * `ray_search`, one a ray, in metres.
  */
 std::vector<double> ringResiduals(const std::vector<double>& scan,
-  const std::vector<std::pair<double, double>>& ring, const Pose& pose)
+  const std::vector<std::pair<double, double>>& ring, const Pose& pose,
+  const FSM::RaySearch ray_search)
 {
   const std::vector<std::pair<double, double>> hits = FSM::X::find(pose,
-    ring, static_cast<unsigned int>(scan.size()), FSM::RaySearch::angular);
+    ring, static_cast<unsigned int>(scan.size()), ray_search);
 
   std::vector<double> residuals(scan.size());
   for (std::size_t i = 0; i < scan.size(); i++)
@@ -798,7 +842,10 @@ KnownCurvature odometryCurvature(const std::vector<double>& keyframe_scan,
     / static_cast<double>(keyframe_scan.size());
 
   return knownCurvature(
-    [&](const Pose& pose) { return ringResiduals(scan, ring, pose); },
+    [&](const Pose& pose)
+    {
+      return ringResiduals(scan, ring, pose, FSM::RaySearch::angular);
+    },
     answer, scan, ring_spacing_m);
 }
 
@@ -960,6 +1007,234 @@ void expectTheHeadingCap(const Parameters& parameters)
     scientific(largestRelativeDifference(actual, expected)));
 
   expectSameMatrix(actual, expected, kKnownValueTolerance);
+}
+
+/**
+ * @brief The curvature at `answer` of a step from `keyframe_scan` to
+ * `scan`, both reduced to their own ray count by
+ * `FSM::Utils::subsampleScan` with `ray_search`, cast with `ray_search`
+ * into the ring of the reduced keyframe, the floor that ring's point
+ * spacing.
+ */
+KnownCurvature knownOdometryCurvature(const std::vector<double>& keyframe_scan,
+  const std::vector<double>& scan, const Pose& answer,
+  const FSM::RaySearch ray_search)
+{
+  const std::vector<double> reduced_keyframe = FSM::Utils::subsampleScan(
+    keyframe_scan, keyframe_scan.size(), ray_search);
+  const std::vector<double> reduced_scan =
+    FSM::Utils::subsampleScan(scan, scan.size(), ray_search);
+
+  const std::vector<std::pair<double, double>> ring =
+    ringOf(reduced_keyframe);
+  const double ring_spacing_m = meanOf(reduced_keyframe) * kFullTurn_rad
+    / static_cast<double>(reduced_keyframe.size());
+
+  return knownCurvature(
+    [&](const Pose& pose)
+    {
+      return ringResiduals(reduced_scan, ring, pose, ray_search);
+    },
+    answer, reduced_scan, ring_spacing_m);
+}
+
+/**
+ * @brief A ray that the driver reported as hitting nothing, by the value it
+ * reported.
+ */
+struct OpenRay
+{
+  std::string name;
+  double range_m;
+};
+
+class OpenOdometryCorridor : public ::testing::TestWithParam<OpenRay>
+{
+};
+
+std::string openRayName(const ::testing::TestParamInfo<OpenRay>& info)
+{
+  return info.param.name;
+}
+
+/**
+ * @brief A whole turn of `kNumRays` rays from the middle of a corridor along
+ * x, `kOdometryCorridorHalfWidth_m` to each wall, with every ray beyond
+ * `kOpenCorridorRangeMax_m` reported as `open_range_m`.
+ */
+std::vector<double> odometryCorridor(const double open_range_m)
+{
+  std::vector<double> scan(kNumRays);
+  for (std::size_t i = 0; i < kNumRays; i++)
+  {
+    const double angle = static_cast<double>(i) * kFullTurn_rad
+      / static_cast<double>(kNumRays) + kFirstRayAtMinusPi_rad;
+    const double to_wall_m =
+      kOdometryCorridorHalfWidth_m / std::fabs(std::sin(angle));
+    scan[i] = to_wall_m < kOpenCorridorRangeMax_m ? to_wall_m : open_range_m;
+  }
+  return scan;
+}
+
+/**
+ * @brief Whether `range_m` is a number above zero, the ranges a ray that
+ * hit something reports.
+ */
+bool hitSomething(const double range_m)
+{
+  return std::isfinite(range_m) && range_m > 0.0;
+}
+
+/**
+ * @brief `scan` with `rays` rays from `first_ray` on, both counted in rays
+ * of a turn of `kNumRays`, reported as hitting nothing.
+ */
+std::vector<double> withMisses(std::vector<double> scan,
+  const std::size_t first_ray, const std::size_t rays)
+{
+  const std::size_t first = first_ray * scan.size() / kNumRays;
+  const std::size_t end = (first_ray + rays) * scan.size() / kNumRays;
+  std::fill(scan.begin() + first, scan.begin() + end,
+    std::numeric_limits<double>::infinity());
+  return scan;
+}
+
+/**
+ * @brief `raw` reduced to `match_size` rays: the rays that hit nothing set
+ * to zero, filled by `FSM::DatasetUtils::interpolateRanges` and resampled
+ * by `FSM::Utils::subsampleScan` with `ray_search`.
+ */
+std::vector<double> reducedScan(const std::vector<double>& raw,
+  const std::size_t match_size, const FSM::RaySearch ray_search)
+{
+  std::vector<double> zeroed = raw;
+  std::replace_if(zeroed.begin(), zeroed.end(),
+    [](const double range_m) { return !hitSomething(range_m); }, 0.0);
+  return FSM::Utils::subsampleScan(
+    FSM::DatasetUtils::interpolateRanges(zeroed), match_size, ray_search);
+}
+
+/**
+ * @brief One entry a ray of `raw` reduced to `match_size` rays, nonzero
+ * where the raw ray the reduced ray is cast along, or either raw ray it is
+ * cast between, hit nothing.
+ */
+std::vector<char> reducedMisses(const std::vector<double>& raw,
+  const std::size_t match_size)
+{
+  std::vector<char> misses(match_size);
+  for (std::size_t j = 0; j < match_size; j++)
+  {
+    const std::size_t along = j * raw.size() / match_size;
+    const std::size_t next = j * raw.size() % match_size == 0U
+      ? along : (along + 1U) % raw.size();
+    misses[j] = !hitSomething(raw[along]) || !hitSomething(raw[next]);
+  }
+  return misses;
+}
+
+/**
+ * @brief Whether `point` meets a ring made over a whole turn from minus pi
+ * between two neighbouring points that `ring_misses` does not mark.
+ */
+bool meetsTheRingBetweenHits(const std::pair<double, double>& point,
+  const std::vector<char>& ring_misses)
+{
+  const std::size_t points = ring_misses.size();
+  const double turned =
+    std::atan2(point.second, point.first) - kFirstRayAtMinusPi_rad;
+  const std::size_t first = static_cast<std::size_t>(std::floor(
+    turned * static_cast<double>(points) / kFullTurn_rad)) % points;
+  return !ring_misses[first] && !ring_misses[(first + 1U) % points];
+}
+
+/**
+ * @brief The entries of `values` that `kept` marks, in their order.
+ */
+std::vector<double> keptOf(const std::vector<double>& values,
+  const std::vector<char>& kept)
+{
+  std::vector<double> chosen;
+  for (std::size_t i = 0; i < values.size(); i++)
+    if (kept[i])
+      chosen.push_back(values[i]);
+  return chosen;
+}
+
+/**
+ * @brief One entry a ray, nonzero where `scan_misses` does not mark the ray
+ * and its cast from `pose` by `FSM::X::find` with `ray_search` meets `ring`
+ * between two points that hit something.
+ */
+std::vector<char> keptRays(const std::vector<char>& scan_misses,
+  const std::vector<std::pair<double, double>>& ring,
+  const std::vector<char>& ring_misses, const Pose& pose,
+  const FSM::RaySearch ray_search)
+{
+  const std::vector<std::pair<double, double>> hits = FSM::X::find(pose,
+    ring, static_cast<unsigned int>(scan_misses.size()), ray_search);
+
+  std::vector<char> kept(scan_misses.size());
+  for (std::size_t i = 0; i < kept.size(); i++)
+    kept[i] = !scan_misses[i] && meetsTheRingBetweenHits(hits[i], ring_misses);
+  return kept;
+}
+
+/**
+ * @brief The curvature at `answer` of a step from `keyframe_raw` to
+ * `scan_raw`, both reduced to `match_size` rays, over the rays kept at each
+ * pose, cast with `ray_search` into the ring of the reduced keyframe, the
+ * floor that ring's point spacing.
+ */
+KnownCurvature maskedOdometryCurvature(
+  const std::vector<double>& keyframe_raw,
+  const std::vector<double>& scan_raw, const Pose& answer,
+  const std::size_t match_size, const FSM::RaySearch ray_search)
+{
+  const std::vector<double> reduced_keyframe =
+    reducedScan(keyframe_raw, match_size, ray_search);
+  const std::vector<double> reduced_scan =
+    reducedScan(scan_raw, match_size, ray_search);
+  const std::vector<std::pair<double, double>> ring =
+    ringOf(reduced_keyframe);
+  const std::vector<char> ring_misses =
+    reducedMisses(keyframe_raw, match_size);
+  const std::vector<char> scan_misses = reducedMisses(scan_raw, match_size);
+  const double ring_spacing_m = meanOf(reduced_keyframe) * kFullTurn_rad
+    / static_cast<double>(reduced_keyframe.size());
+
+  const auto keptAt = [&](const Pose& pose)
+    {
+      return keptRays(scan_misses, ring, ring_misses, pose, ray_search);
+    };
+
+  return knownCurvature(
+    [&](const Pose& pose)
+    {
+      return keptOf(ringResiduals(reduced_scan, ring, pose, ray_search),
+        keptAt(pose));
+    },
+    answer, keptOf(reduced_scan, keptAt(answer)), ring_spacing_m);
+}
+
+/**
+ * @brief The rays of each scan of a test, and the count `size_scan`
+ * reduces them to.
+ */
+struct RayCount
+{
+  std::string name;
+  std::size_t raw_rays;
+  std::size_t size_scan;
+};
+
+class MaskedOdometry : public ::testing::TestWithParam<RayCount>
+{
+};
+
+std::string rayCountName(const ::testing::TestParamInfo<RayCount>& info)
+{
+  return info.param.name;
 }
 
 }
@@ -1770,3 +2045,289 @@ TEST(MatchCovariance, AMatchThatConvergesOnItsLastRecoveryKeepsItsCurvature)
   EXPECT_GT(from_largest_uncertainty, kRelativeRounding)
     << result->increment_covariance;
 }
+
+/**
+ * @brief In an odometry corridor whose ends lie beyond the sensor's reach,
+ * the rays that hit nothing leave the curvature, so the variance along the
+ * corridor is `max_uncertainty_xy` squared over 3 and the variance across
+ * it stays below that, computed from the parameters.
+ */
+TEST_P(OpenOdometryCorridor, TakesTheLargestUncertaintyAlongIt)
+{
+  const std::vector<double> corridor = odometryCorridor(GetParam().range_m);
+  ASSERT_FALSE(std::all_of(corridor.begin(), corridor.end(), hitSomething))
+    << "every ray of the corridor hit something";
+
+  const Parameters parameters = defaultParameters();
+  Matcher matcher(parameters);
+  static_cast<void>(matcher.process(corridor));
+  const std::expected<MatchResult, MatchError> result =
+    matcher.process(corridor);
+  ASSERT_TRUE(result.has_value());
+
+  const Eigen::Matrix3d& covariance = result->increment_covariance;
+  const double largest_variance_m2 =
+    uniformVariance(parameters.max_uncertainty_xy);
+
+  EXPECT_NEAR(covariance(0, 0), largest_variance_m2,
+    kRelativeRounding * largest_variance_m2) << covariance;
+  EXPECT_TRUE(std::isfinite(covariance(1, 1))) << covariance;
+  EXPECT_LT(covariance(1, 1), largest_variance_m2) << covariance;
+}
+
+/**
+ * @brief Leaving the rays that hit nothing out of the curvature moves no
+ * pose: the corridor with its open rays gives the poses of the same
+ * corridor given the ranges `FSM::DatasetUtils::interpolateRanges` fills
+ * them with.
+ */
+TEST_P(OpenOdometryCorridor, MovesNoPose)
+{
+  const std::vector<double> corridor = odometryCorridor(GetParam().range_m);
+  std::vector<double> zeroed = corridor;
+  std::replace_if(zeroed.begin(), zeroed.end(),
+    [](const double range_m) { return !hitSomething(range_m); }, 0.0);
+  const std::vector<double> filled =
+    FSM::DatasetUtils::interpolateRanges(zeroed);
+  ASSERT_TRUE(std::all_of(filled.begin(), filled.end(), hitSomething));
+
+  const Parameters parameters = defaultParameters();
+  Matcher masked(parameters);
+  Matcher unmasked(parameters);
+  static_cast<void>(masked.process(corridor));
+  static_cast<void>(unmasked.process(filled));
+
+  const std::expected<MatchResult, MatchError> masked_result =
+    masked.process(corridor);
+  const std::expected<MatchResult, MatchError> unmasked_result =
+    unmasked.process(filled);
+  ASSERT_TRUE(masked_result.has_value());
+  ASSERT_TRUE(unmasked_result.has_value());
+
+  EXPECT_EQ(masked_result->increment.x, unmasked_result->increment.x);
+  EXPECT_EQ(masked_result->increment.y, unmasked_result->increment.y);
+  EXPECT_EQ(masked_result->increment.t, unmasked_result->increment.t);
+  EXPECT_EQ(masked_result->accumulated.x, unmasked_result->accumulated.x);
+  EXPECT_EQ(masked_result->accumulated.y, unmasked_result->accumulated.y);
+  EXPECT_EQ(masked_result->accumulated.t, unmasked_result->accumulated.t);
+}
+
+INSTANTIATE_TEST_SUITE_P(OpenRays, OpenOdometryCorridor,
+  ::testing::Values(
+    OpenRay{"infinity", std::numeric_limits<double>::infinity()},
+    OpenRay{"nan", std::numeric_limits<double>::quiet_NaN()},
+    OpenRay{"zero", 0.0}),
+  openRayName);
+
+/**
+ * @brief A step whose rays all hit something carries, bit for bit, the
+ * covariance that `estimateCurvatureCovariance` gives with no ray left out,
+ * on the scans reduced by `FSM::Utils::subsampleScan` and the ring that
+ * `FSM::Utils::scan2points` makes of the reduced keyframe.
+ */
+TEST(MatchCovariance, AStepWhoseRaysAllHitSomethingKeepsItsCovariance)
+{
+  const auto scans = readScans("pure_translation_scans.csv");
+  const std::vector<double>& keyframe_scan = scans.at(0);
+  const std::vector<double>& scan = scans.at(1);
+  ASSERT_TRUE(std::all_of(keyframe_scan.begin(), keyframe_scan.end(),
+    hitSomething));
+  ASSERT_TRUE(std::all_of(scan.begin(), scan.end(), hitSomething));
+
+  const Parameters parameters = defaultParameters();
+  Matcher matcher(parameters);
+  static_cast<void>(matcher.process(keyframe_scan));
+  const std::expected<MatchResult, MatchError> result = matcher.process(scan);
+  ASSERT_TRUE(result.has_value());
+
+  const std::vector<double> reduced_keyframe = FSM::Utils::subsampleScan(
+    keyframe_scan, keyframe_scan.size(), FSM::RaySearch::angular);
+  const std::vector<double> reduced_scan = FSM::Utils::subsampleScan(scan,
+    scan.size(), FSM::RaySearch::angular);
+  const std::vector<std::pair<double, double>> ring =
+    FSM::Utils::scan2points(reduced_keyframe, Pose{});
+  const double ring_spacing_m = meanOf(reduced_keyframe) * kFullTurn_rad
+    / static_cast<double>(reduced_keyframe.size());
+
+  const Eigen::Matrix3d unmasked =
+    fsm_localisation::estimateCurvatureCovariance(reduced_scan,
+      result->increment, ring, FSM::RaySearch::angular, ring_spacing_m,
+      parameters.max_uncertainty_xy, parameters.max_uncertainty_t,
+      parameters.odometry_covariance_scale).covariance;
+
+  for (Eigen::Index row = 0; row < unmasked.rows(); row++)
+    for (Eigen::Index column = 0; column < unmasked.cols(); column++)
+      EXPECT_EQ(result->increment_covariance(row, column),
+        unmasked(row, column)) << "entry (" << row << ", " << column << ")";
+}
+
+/**
+ * @brief A step at a factor that lifts its least curved direction past the
+ * cap equals `cappedCovariance` on the curvature worked out at its answer,
+ * the factor `kCapOvershoot` times that direction's cap over its scaled
+ * inverse curvature at a factor of 1.
+ */
+TEST(MatchCovariance, AnOdometryStepAtALargeScaleTakesTheCappedCovariance)
+{
+  const auto scans = readScans("pure_translation_scans.csv");
+  const std::vector<double>& keyframe_scan = scans.at(0);
+  const std::vector<double>& scan = scans.at(1);
+  const Parameters parameters = defaultParameters();
+
+  Matcher probe(parameters);
+  static_cast<void>(probe.process(keyframe_scan));
+  const std::expected<MatchResult, MatchError> probed = probe.process(scan);
+  ASSERT_TRUE(probed.has_value());
+
+  const KnownCurvature known = knownOdometryCurvature(keyframe_scan, scan,
+    probed->increment, FSM::RaySearch::angular);
+
+  const Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> solver(
+    known.steps.asDiagonal() * known.curvature * known.steps.asDiagonal());
+  const double least_curvature = solver.eigenvalues()(0);
+  ASSERT_GT(least_curvature, 0.0) << known.curvature;
+  const double half_width = 1.0 / solver.eigenvectors().col(0)
+    .cwiseQuotient(largestUncertaintyInSteps(known,
+      parameters.max_uncertainty_xy, parameters.max_uncertainty_t)).norm();
+
+  Parameters large = parameters;
+  large.odometry_covariance_scale = kCapOvershoot
+    * uniformVariance(half_width) * least_curvature / known.scale;
+
+  Matcher matcher(large);
+  static_cast<void>(matcher.process(keyframe_scan));
+  const std::expected<MatchResult, MatchError> result = matcher.process(scan);
+  ASSERT_TRUE(result.has_value());
+  ASSERT_EQ(result->increment.x, probed->increment.x);
+  ASSERT_EQ(result->increment.y, probed->increment.y);
+  ASSERT_EQ(result->increment.t, probed->increment.t);
+
+  const Eigen::Matrix3d expected = cappedCovariance(known,
+    large.odometry_covariance_scale, large.max_uncertainty_xy,
+    large.max_uncertainty_t);
+
+  const Eigen::Matrix3d& actual = result->increment_covariance;
+  RecordProperty("largest_relative_difference",
+    scientific(largestRelativeDifference(actual, expected)));
+
+  expectSameMatrix(actual, expected, kKnownValueTolerance);
+}
+
+/**
+ * @brief With the windowed ray search, all nine entries of the first
+ * odometry step's covariance equal `cappedCovariance` on the curvature
+ * worked out in the test from windowed casts by `FSM::X::find` into the
+ * ring of the reduced first scan.
+ */
+TEST(MatchCovariance, AWindowedOdometryStepIsTheCappedCurvatureAtTheAnswer)
+{
+  const auto scans = readScans("pure_translation_scans.csv");
+  const std::vector<double>& keyframe_scan = scans.at(0);
+  const std::vector<double>& scan = scans.at(1);
+  Parameters parameters = defaultParameters();
+  parameters.ray_search = "windowed";
+
+  Matcher matcher(parameters);
+  static_cast<void>(matcher.process(keyframe_scan));
+  const std::expected<MatchResult, MatchError> result = matcher.process(scan);
+  ASSERT_TRUE(result.has_value());
+  const Pose answer = result->increment;
+
+  const KnownCurvature known = knownOdometryCurvature(keyframe_scan, scan,
+    answer, FSM::RaySearch::windowed);
+
+  ASSERT_GT(std::hypot(answer.x, answer.y), kHalfStep * known.steps(0))
+    << "the answer lies within half a step of the keyframe";
+
+  const Eigen::Matrix3d expected = cappedCovariance(known,
+    parameters.odometry_covariance_scale, parameters.max_uncertainty_xy,
+    parameters.max_uncertainty_t);
+
+  const Eigen::Matrix3d& actual = result->increment_covariance;
+  RecordProperty("largest_relative_difference",
+    scientific(largestRelativeDifference(actual, expected)));
+
+  expectSameMatrix(actual, expected, kKnownValueTolerance);
+}
+
+/**
+ * @brief A step in which no ray is left, one ray hitting something in both
+ * scans and its neighbours hitting nothing, takes the largest uncertainty
+ * in every direction, computed from the parameters.
+ */
+TEST(MatchCovariance, AStepWithNoRayLeftTakesTheLargestUncertainty)
+{
+  std::vector<double> lone(kNumRays,
+    std::numeric_limits<double>::infinity());
+  lone[kLoneRay] = kLoneRayRange_m;
+
+  const Parameters parameters = defaultParameters();
+  Matcher matcher(parameters);
+  static_cast<void>(matcher.process(lone));
+  const std::expected<MatchResult, MatchError> result = matcher.process(lone);
+  ASSERT_TRUE(result.has_value());
+
+  expectSameMatrix(result->increment_covariance,
+    largestUncertainty(parameters));
+}
+
+/**
+ * @brief Over three scans, each step equals `cappedCovariance` on the
+ * curvature over the rays kept at each of its 13 poses, worked out in the
+ * test from the raw ranges and from casts by `FSM::X::find` into the ring
+ * of the reduced keyframe.
+ */
+TEST_P(MaskedOdometry, EachStepIsTheCappedCurvatureOverTheRaysKeptAtEachPose)
+{
+  const RayCount count = GetParam();
+  const Scene scene = richRoom();
+  const std::shared_ptr<const OccupancyGridMap> map = mapOf(scene);
+  ASSERT_NE(map, nullptr);
+
+  const Pose second_pose = composed(scene.truth, kSecondScanMotion);
+  const Pose third_pose = composed(second_pose, kThirdScanMotion);
+  const auto rays = static_cast<unsigned int>(count.raw_rays);
+
+  const std::vector<std::vector<double>> scans{
+    map->ranges(scene.truth, rays, scene.range_max_m),
+    withMisses(map->ranges(second_pose, rays, scene.range_max_m),
+      kSecondOpeningFirstRay, kSecondOpeningRays),
+    withMisses(map->ranges(third_pose, rays, scene.range_max_m),
+      kThirdMissesFirstRay, kThirdMissesRays)};
+  ASSERT_TRUE(std::all_of(scans.front().begin(), scans.front().end(),
+    hitSomething));
+
+  Parameters parameters = defaultParameters();
+  parameters.size_scan = count.size_scan;
+  parameters.keyframe_distance = kEveryScanAKeyframe;
+  parameters.keyframe_angle = kEveryScanAKeyframe;
+
+  Matcher matcher(parameters);
+  static_cast<void>(matcher.process(scans.front()));
+
+  for (std::size_t s = 1; s < scans.size(); s++)
+  {
+    SCOPED_TRACE(s);
+    const std::expected<MatchResult, MatchError> result =
+      matcher.process(scans[s]);
+    ASSERT_TRUE(result.has_value());
+
+    const KnownCurvature known = maskedOdometryCurvature(scans[s - 1U],
+      scans[s], result->increment, count.size_scan, FSM::RaySearch::angular);
+    const Eigen::Matrix3d expected = cappedCovariance(known,
+      parameters.odometry_covariance_scale, parameters.max_uncertainty_xy,
+      parameters.max_uncertainty_t);
+
+    const Eigen::Matrix3d& actual = result->increment_covariance;
+    RecordProperty(std::format("step_{}_largest_relative_difference", s),
+      scientific(largestRelativeDifference(actual, expected)));
+
+    expectSameMatrix(actual, expected, kKnownValueTolerance);
+  }
+}
+
+INSTANTIATE_TEST_SUITE_P(RayCounts, MaskedOdometry,
+  ::testing::Values(
+    RayCount{"full", kNumRays, kNumRays},
+    RayCount{"reduced", kRawRaysPerReducedRay * kNumRays, kNumRays}),
+  rayCountName);

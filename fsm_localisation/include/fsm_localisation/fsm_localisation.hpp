@@ -468,6 +468,13 @@ private:
   std::size_t match_size_{0};
 
   std::vector<double> reference_scan_;
+
+  /**
+   * @brief One entry a ray of `reference_scan_`, nonzero where the ray hit
+   * nothing.
+   */
+  std::vector<char> reference_hit_nothing_;
+
   std::vector<Pose> trajectory_;
   Eigen::Matrix3d accumulated_{Eigen::Matrix3d::Identity()};
 

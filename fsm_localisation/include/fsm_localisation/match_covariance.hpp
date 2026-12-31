@@ -29,6 +29,9 @@
 
 namespace fsm_localisation
 {
+/** @brief A whole turn, in radians. */
+inline constexpr double kFullTurn_rad = 2.0 * M_PI;
+
 /**
  * @brief The covariance of one match over x, y and heading, and the numbers
  * it was made from.
@@ -71,9 +74,14 @@ double meanRange(std::span<const double> scan);
  * @param max_uncertainty_t the largest uncertainty in heading, as the half
  * width of a uniform spread, in radians.
  * @param scale_factor the fitted factor the covariance is multiplied by.
- * @return the covariance, its scale and its steps.
- * @remark Casts into `reference` 13 times and draws no random number, so it
- * leaves nothing that a later match could see.
+ * @param scan_hit_nothing one entry a ray of `scan`, nonzero where the ray
+ * hit nothing. Empty where every ray hit something.
+ * @param ring_hit_nothing one entry a point of a ring `reference`, nonzero
+ * where the point hit nothing. Empty where every point hit something.
+ * @return the covariance, its scale and its steps. Where no ray is left at
+ * some pose, the largest uncertainty, an infinite scale and no steps.
+ * @remark Casts into `reference` at most 13 times and draws no random
+ * number, so it leaves nothing that a later match could see.
  */
 CurvatureCovariance estimateCurvatureCovariance(
   std::span<const double> scan,
@@ -83,7 +91,9 @@ CurvatureCovariance estimateCurvatureCovariance(
   double step_floor_xy,
   double max_uncertainty_xy,
   double max_uncertainty_t,
-  double scale_factor);
+  double scale_factor,
+  std::span<const char> scan_hit_nothing = {},
+  std::span<const char> ring_hit_nothing = {});
 
 /**
  * @brief The covariance of a uniform spread over the largest uncertainty,
