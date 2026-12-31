@@ -109,9 +109,9 @@ struct Parameters
 
   /**
    * @brief The factor the covariance of a correction against the map is
-   * multiplied by.
+   * multiplied by. The default was fitted on the recording of one robot.
    */
-  double map_covariance_scale{1.0};
+  double map_covariance_scale{3500.0};
 
   /**
    * @brief Corrections only. Estimate the covariance of each correction
@@ -121,9 +121,10 @@ struct Parameters
 
   /**
    * @brief Odometry only. The factor the covariance of a match against the
-   * keyframe is multiplied by.
+   * keyframe is multiplied by. The default was fitted on the recording of
+   * one robot.
    */
-  double odometry_covariance_scale{1.0};
+  double odometry_covariance_scale{440.0};
 
   /**
    * @brief The largest uncertainty of a match in position, in metres, as

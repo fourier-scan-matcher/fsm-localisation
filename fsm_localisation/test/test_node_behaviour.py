@@ -71,7 +71,10 @@ from rcl_interfaces.srv import GetParameters
 import rclpy
 from rclpy.qos import ReliabilityPolicy
 
-DEFAULT_COVARIANCE_SCALE = 1.0
+FITTED_COVARIANCE_SCALES = {
+    'map_covariance_scale': 3500.0,
+    'odometry_covariance_scale': 440.0,
+}
 
 RANGE_MIN = 0.023
 BELOW_RANGE_MIN = 0.001
@@ -581,21 +584,21 @@ class TestNodeBehaviour(unittest.TestCase):
                              self.harness.odometry[0].pose.covariance)),
             "the pose covariance after the call is not the step's own")
 
-    def test_the_covariance_scales_default_to_one(self):
+    def test_the_covariance_scales_default_to_the_fitted_values(self):
         """
-        Declare both covariance scales with a default of one.
+        Declare both covariance scales with the values fitted on a robot.
 
-        The default leaves the estimate unscaled until a fit replaces it.
+        The parameter files ship the same two values.
         """
-        names = ('map_covariance_scale', 'odometry_covariance_scale')
+        names = tuple(FITTED_COVARIANCE_SCALES)
         values = parameter_values(self.harness, 'fsm_localisation', names,
                                   SERVICE_TIMEOUT)
 
         self.assertEqual(len(values), len(names))
         for name, value in zip(names, values):
             self.assertEqual(value.type, ParameterType.PARAMETER_DOUBLE, name)
-            self.assertEqual(value.double_value, DEFAULT_COVARIANCE_SCALE,
-                             name)
+            self.assertEqual(value.double_value,
+                             FITTED_COVARIANCE_SCALES[name], name)
 
 
 @launch_testing.post_shutdown_test()

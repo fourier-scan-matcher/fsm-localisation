@@ -84,6 +84,8 @@ const unsigned int kSeed = 20261229U;
 const double kRelativeRounding = 1e-9;
 
 const double kUnscaled = 1.0;
+const double kFittedMapScale = 3500.0;
+const double kFittedOdometryScale = 440.0;
 const double kDoubledScale = 2.0;
 
 const double kUniformVarianceDivisor = 3.0;
@@ -352,6 +354,8 @@ Parameters defaultParameters()
   Parameters parameters;
   parameters.rng_seed = kSeed;
   parameters.estimate_map_covariance = true;
+  parameters.map_covariance_scale = kUnscaled;
+  parameters.odometry_covariance_scale = kUnscaled;
   return parameters;
 }
 
@@ -1349,14 +1353,14 @@ INSTANTIATE_TEST_SUITE_P(Scenes, MapCovariance,
   sceneName);
 
 /**
- * @brief Both scale settings default to 1 (spec R13).
+ * @brief Both scale settings default to the values fitted on a real robot.
  */
-TEST(MatchCovariance, BothScalesDefaultToOne)
+TEST(MatchCovariance, BothScalesDefaultToTheFittedValues)
 {
   const Parameters parameters;
 
-  EXPECT_EQ(parameters.map_covariance_scale, kUnscaled);
-  EXPECT_EQ(parameters.odometry_covariance_scale, kUnscaled);
+  EXPECT_EQ(parameters.map_covariance_scale, kFittedMapScale);
+  EXPECT_EQ(parameters.odometry_covariance_scale, kFittedOdometryScale);
 }
 
 /**

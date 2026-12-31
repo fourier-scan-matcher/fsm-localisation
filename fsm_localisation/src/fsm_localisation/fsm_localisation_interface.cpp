@@ -672,7 +672,7 @@ void Interface::declareParameters()
   declare_parameter("start_from_wheel_odometry", false);
   declare_parameter("max_speed", 0.0);
   declare_parameter("max_turn_rate", 0.0);
-  declare_parameter("odometry_covariance_scale", 1.0);
+  declare_parameter("odometry_covariance_scale", 440.0);
   declare_parameter("odom_frame_id", "odom");
 
   declare_parameter("initial_pose_topic", name + "/initial_pose");
@@ -685,7 +685,7 @@ void Interface::declareParameters()
   declare_parameter("map_scan_topic", name + "/map_scan");
   declare_parameter("map_scan_method", "ray_marching");
   declare_parameter("covariance_source", "copy");
-  declare_parameter("map_covariance_scale", 1.0);
+  declare_parameter("map_covariance_scale", 3500.0);
   declare_parameter("occupancy_threshold", 65);
   declare_parameter("robot_frame_id", "base_footprint");
   declare_parameter("estimate_frame_id", name + "/estimate");

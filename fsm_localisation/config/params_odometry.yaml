@@ -262,12 +262,13 @@
     # --------------------------------------------------------------------------
     # The factor that the covariance of each match is multiplied by, before
     # the node publishes it on lo_topic and adds it up on pose_estimate_topic.
-    # It must be greater than 0. With 1 the node publishes the covariance as
-    # the node estimates it from the match. A direction that takes the
-    # largest uncertainty below is not multiplied. A match that spent its
-    # recovery budget takes the largest uncertainty in every direction, and
-    # it is not multiplied either.
-    odometry_covariance_scale: 1.0
+    # It must be greater than 0. 440 was fitted on the recording of one robot,
+    # so that 95 per cent of its single steps lay inside the 95 per cent
+    # ellipse of their covariance. With 1 the covariance is far too small. A
+    # direction that takes the largest uncertainty below is not multiplied. A
+    # match that spent its recovery budget takes the largest uncertainty in
+    # every direction, and it is not multiplied either.
+    odometry_covariance_scale: 440.0
 
     # The largest uncertainty of a match, as the half width of an even spread
     # in position, in metres, and in heading, in radians. Both must be greater

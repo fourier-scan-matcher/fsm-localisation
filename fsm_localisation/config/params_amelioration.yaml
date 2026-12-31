@@ -211,9 +211,12 @@
     covariance_source: "copy"
 
     # The factor that the estimated covariance is multiplied by. It must be
-    # greater than 0. Only "estimate" above uses it. A direction that takes
-    # the largest uncertainty below is not multiplied.
-    map_covariance_scale: 1.0
+    # greater than 0. Only "estimate" above uses it. 3500 was fitted on the
+    # recording of one robot, so that 95 per cent of its corrections lay inside
+    # the 95 per cent ellipse of their covariance. With 1 the covariance is far
+    # too small. A direction that takes the largest uncertainty below is not
+    # multiplied.
+    map_covariance_scale: 3500.0
 
     # The largest uncertainty of a correction, as the half width of an even
     # spread in position, in metres, and in heading, in radians. Both must be
