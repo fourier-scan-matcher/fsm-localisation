@@ -192,7 +192,7 @@ TEST(ParameterValidation, BoundsOfExactlyZeroAreAllowed)
 
 /**
  * @brief A largest uncertainty of zero, which would claim certainty, is
- * refused for each setting, the value being the boundary of spec R14.
+ * refused for each setting, the value being the boundary.
  */
 TEST(ParameterValidation, ALargestUncertaintyOfZeroIsRefused)
 {
@@ -201,7 +201,7 @@ TEST(ParameterValidation, ALargestUncertaintyOfZeroIsRefused)
 
 /**
  * @brief A negative largest uncertainty is refused for each setting, the
- * value chosen below the zero of spec R14.
+ * value chosen below zero.
  */
 TEST(ParameterValidation, ANegativeLargestUncertaintyIsRefused)
 {

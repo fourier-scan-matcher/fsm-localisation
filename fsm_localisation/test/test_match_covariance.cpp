@@ -1246,7 +1246,7 @@ std::string rayCountName(const ::testing::TestParamInfo<RayCount>& info)
 /**
  * @brief In a straight corridor along x the variance along it exceeds the
  * variance across it, read from the diagonal because the corridor is
- * aligned with the map's axes (spec R1).
+ * aligned with the map's axes.
  */
 TEST(MatchCovariance, ACorridorIsLessCertainAlongItThanAcrossIt)
 {
@@ -1264,7 +1264,7 @@ TEST(MatchCovariance, ACorridorIsLessCertainAlongItThanAcrossIt)
  * @brief A corridor whose ends lie beyond the sensor's range gives the
  * direction along it the variance of a uniform spread over the largest
  * uncertainty, `max_uncertainty_xy` squared over 3, computed from the
- * parameters (spec R14).
+ * parameters.
  */
 TEST(MatchCovariance,
   ACorridorWithoutVisibleEndsTakesTheLargestUncertaintyAlongIt)
@@ -1294,7 +1294,7 @@ TEST(MatchCovariance,
  * @brief The direction along a corridor without visible ends takes a
  * uniform spread over `max_uncertainty_xy` and not over `xy_bound`, with
  * `xy_bound` moved off its default, the expected value computed from the
- * parameters (spec R14).
+ * parameters.
  */
 TEST(MatchCovariance, TheCapAlongACorridorFollowsTheLargestUncertainty)
 {
@@ -1316,7 +1316,7 @@ TEST(MatchCovariance, TheCapAlongACorridorFollowsTheLargestUncertainty)
 /**
  * @brief A room with six pillars reports a smaller determinant of its
  * covariance than the same room with five of them removed, the determinant
- * being the volume that spec R9 also uses (spec R1).
+ * being the volume that the test of the keyframes also uses.
  */
 TEST(MatchCovariance, MoreFeaturesGiveASmallerCovariance)
 {
@@ -1366,7 +1366,7 @@ TEST(MatchCovariance, BothScalesDefaultToTheFittedValues)
 /**
  * @brief Doubling the map scale doubles the covariance of a correction and
  * leaves its pose as it was, the expected values being those of the same
- * correction at scale 1 (spec R8, R13).
+ * correction at scale 1.
  */
 TEST(MatchCovariance, TheMapScaleScalesTheCovarianceAndNotThePose)
 {
@@ -1418,7 +1418,7 @@ TEST(MatchCovariance, ACorrectionCarriesACovarianceOnlyWhenAsked)
 /**
  * @brief Doubling the odometry scale doubles the covariance of a step and
  * leaves the pose as it was, the expected values being those of the same
- * step at scale 1 (spec R8, R13).
+ * step at scale 1.
  */
 TEST(MatchCovariance, TheOdometryScaleScalesTheCovarianceAndNotThePose)
 {
@@ -1476,7 +1476,7 @@ TEST(MatchCovariance, OdometryCovariancesArePositiveSemidefinite)
  * @brief With keyframes on and a nonzero initial covariance, no keyframe's
  * determinant falls against the keyframe before it and no scan's covariance
  * less its keyframe's carried forward has a negative eigenvalue, with the
- * keyframes worked out from the fixture's spacing (spec R9).
+ * keyframes worked out from the fixture's spacing.
  */
 TEST(MatchCovariance, KeyframeCovariancesDoNotShrink)
 {
@@ -1532,7 +1532,7 @@ TEST(MatchCovariance, KeyframeCovariancesDoNotShrink)
 /**
  * @brief With keyframes off, clearing the trajectory sets the accumulated
  * covariance to zero, and the next accumulated covariance is that match's
- * own step covariance (spec R5).
+ * own step covariance.
  */
 TEST(MatchCovariance, ClearingTheTrajectoryZeroesTheAccumulatedCovariance)
 {
@@ -1588,7 +1588,7 @@ TEST(MatchCovariance,
  * @brief A match that spends its recovery budget takes the spread over the
  * largest uncertainty and not over the restart bounds, with the largest
  * uncertainty moved off its default, the expected values computed from the
- * parameters (spec R16).
+ * parameters.
  */
 TEST(MatchCovariance, ASpentBudgetFollowsTheLargestUncertainty)
 {
@@ -1777,8 +1777,7 @@ TEST(MatchCovariance, AHeadingBeyondTheLargestUncertaintyTakesTheHeadingCap)
 /**
  * @brief The capped correction follows the largest uncertainty and not the
  * restart bounds, with both restart bounds moved off their defaults, the
- * expected values from `cappedCovariance` as in the case at the defaults
- * (spec R14).
+ * expected values from `cappedCovariance` as in the case at the defaults.
  */
 TEST(MatchCovariance, TheHeadingCapFollowsTheLargestUncertainty)
 {
@@ -1833,7 +1832,7 @@ TEST(MatchCovariance, AnOdometryStepIsTheScaledInverseCurvatureAtTheAnswer)
  * @brief A capped odometry step follows the largest uncertainty and not the
  * restart bounds, with both restart bounds moved off their defaults, the
  * expected values from `cappedCovariance` on the curvature worked out as in
- * the uncapped step (spec R14).
+ * the uncapped step.
  */
 TEST(MatchCovariance, TheOdometryCapFollowsTheLargestUncertainty)
 {
@@ -2005,7 +2004,7 @@ INSTANTIATE_TEST_SUITE_P(Placements, KeyframePlacement,
  * @brief A match that converges after its last allowed recovery, so that its
  * count exceeds the budget that it did not spend, carries the covariance of
  * the same match given spare recoveries and not the spread over the largest
- * uncertainty, computed from the parameters (spec R16).
+ * uncertainty, computed from the parameters.
  */
 TEST(MatchCovariance, AMatchThatConvergesOnItsLastRecoveryKeepsItsCurvature)
 {

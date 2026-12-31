@@ -8,7 +8,7 @@ Both parameter files are keyed by the wildcard `/**:` rather than by a node name
 
 Only the settings of the running mode are read. That is what lets one file serve a mode while carrying nonsense for the other.
 
-The two files carry different topic names for the same setting. Both modes publish a pose on `pose_estimate_topic`, and the two are different message types. If both nodes ran from the topics of one file, incompatible messages would land on one topic.
+The two files carry different topic names for the same setting. Both modes publish a pose on `pose_estimate_topic`, and the two poses mean different things. The odometry mode publishes the pose of the sensor since the start, and the amelioration mode publishes the pose of the robot in the map. If both nodes ran from the topics of one file, the two would land on one topic, and a subscriber could not tell them apart.
 
 The two nodes also work side by side on a robot whose transform tree already places the sensor. The odometry node places a frame of its own, so the correcting node can still look up where the sensor sits on the robot. [What the odometry mode publishes](#what-the-odometry-mode-publishes) gives the detail.
 
@@ -162,6 +162,8 @@ Set `base_frame_id` to the frame of the sensor only when this transform has to p
 The messages on `lo_topic` name `lo_frame_id` and, as their `child_frame_id`, the frame of the scan that produced them. When the tree of the robot places that frame, a consumer can carry the velocity to the robot through the tree.
 
 The velocity on `lo_topic` is the displacement since the last matched scan, divided by the time between the two scans. A scan between them that got no pose does not change it.
+
+Both the displacement and the velocity carry a covariance. The covariance of the velocity is that of the displacement divided by the square of the time, and it is zero where the message carries no velocity. [Covariance](covariance.md) says how the node makes them.
 
 ## `tf_lookup_timeout`
 

@@ -135,19 +135,21 @@ Every service is node relative, so it follows the name of the node. The names be
 | --- | --- | --- | --- |
 | in | `scan_topic` | `sensor_msgs/msg/LaserScan` | 2D scans, each taken as a whole turn |
 | in | `initial_pose_topic` | `geometry_msgs/msg/PoseWithCovarianceStamped` | optional. One message is read from it when `set_initial_pose` is called, and nothing listens to it otherwise |
-| out | `pose_estimate_topic` | `geometry_msgs/msg/PoseStamped` | the pose accumulated from every match so far, relative to `global_frame_id` |
+| out | `pose_estimate_topic` | `geometry_msgs/msg/PoseWithCovarianceStamped` | the pose accumulated from every match so far, relative to `global_frame_id`, with the covariance accumulated along with it |
 | out | `path_estimate_topic` | `nav_msgs/msg/Path` | the whole estimated trajectory, relative to `global_frame_id` |
-| out | `lo_topic` | `nav_msgs/msg/Odometry` | the displacement since the last matched scan, and the velocity over that time. The `child_frame_id` is the frame of the scan |
+| out | `lo_topic` | `nav_msgs/msg/Odometry` | the displacement since the last matched scan, and the velocity over that time, each with its covariance. The `child_frame_id` is the frame of the scan |
 | out | transform | `lo_frame_id` <- `base_frame_id` | the displacement since the last matched scan. `base_frame_id` is a frame of the node's own by default |
 
 Every message is stamped with the timestamp of the scan that produced it, so a replay of a recording gives the same stamps every time. A scan whose stamp is not later than that of the last matched scan gets a pose but no velocity. [What the odometry mode publishes](doc/parameters.md#what-the-odometry-mode-publishes) gives the detail.
+
+The node estimates each covariance from the match itself. Its size was fitted on the recording of one robot and holds for single steps. The covariances of several steps must not simply be added up, because the sum is too small. [Covariance](doc/covariance.md) says how the covariance is made, what the robot showed, and how to fit the scale to your own.
 
 | Service | What |
 | --- | --- |
 | `fsm_localisation/start` | commences node functionality. After a stop, the node does not continue the motion from before the stop |
 | `fsm_localisation/stop` | halts node functionality, and the node remains alive |
-| `fsm_localisation/clear_estimated_trajectory` | clears the estimated poses and returns the accumulated pose to the origin |
-| `fsm_localisation/set_initial_pose` | waits for one message on `initial_pose_topic`, for as long as it takes, and sets the initial pose from it. One call waits at a time, and a second call is answered at once, without success |
+| `fsm_localisation/clear_estimated_trajectory` | clears the estimated poses and returns the accumulated pose to the origin, with a covariance of zero |
+| `fsm_localisation/set_initial_pose` | waits for one message on `initial_pose_topic`, for as long as it takes, and sets the initial pose and its covariance from it. One call waits at a time, and a second call is answered at once, without success |
 
 ### Amelioration mode
 
@@ -158,7 +160,7 @@ An estimate arrives, and the node reports where the sensor actually was. A scan 
 | in | `scan_topic` | `sensor_msgs/msg/LaserScan` | 2D scans of a whole turn or less, centred on the sensor's heading |
 | in | `map_topic` | `nav_msgs/msg/OccupancyGrid` | the map to match against. Subscribed transient local at depth one, so a map latched before the node started arrives on subscription. A second map replaces the first, and a correction already running finishes against the map it started with |
 | in | `pose_estimate_input_topic` | `geometry_msgs/msg/PoseWithCovarianceStamped` | the estimates to correct. Each one arriving triggers a correction |
-| out | `pose_estimate_topic` | `geometry_msgs/msg/PoseWithCovarianceStamped` | the corrected estimate, carrying the covariance of the estimate it corrected untouched |
+| out | `pose_estimate_topic` | `geometry_msgs/msg/PoseWithCovarianceStamped` | the corrected estimate. With `covariance_source` at `copy`, as shipped, it carries the covariance of the estimate it corrected, unchanged. With `estimate` it carries a covariance that the node estimates from the match |
 | out | `map_scan_topic` | `sensor_msgs/msg/LaserScan` | optional. The scan the corrected pose would see, cast from the map along the scan's own rays. Empty publishes nothing |
 | out | transform | `global_frame_id` <- `estimate_frame_id` <- `correction_frame_id` | the estimate as it arrived, then the correction alone. Composing the two gives the corrected robot pose |
 
@@ -186,7 +188,7 @@ A parameter outside its permitted range is refused at start-up with a sentence n
 | --- | --- | --- |
 | `mode` | `odometry` or `amelioration`. No default; the node refuses to start without it | none |
 | `scan_topic` | where 2d scans are published | `/base_scan` |
-| `pose_estimate_topic` | where this node's answer is published. The message type differs by mode | `<node name>/pose_estimate` |
+| `pose_estimate_topic` | where this node's answer is published. Both modes publish a `geometry_msgs/msg/PoseWithCovarianceStamped` | `<node name>/pose_estimate` |
 | `global_frame_id` | the global frame, for example `map` | `map` |
 | `base_frame_id` | the frame that the odometry mode places in `lo_frame_id`. By default it is a frame of the node's own, so that the sensor's frame gains no second parent. The amelioration mode does not use it | `<node name>/sensor` in the odometry mode, `base_laser_link` in the amelioration mode |
 | `size_scan` | The number of rays that a scan is matched at. `0` matches every ray that the scan carries, so a sensor with 3600 rays is matched at 3600. Any other number reduces every scan to that many rays. A lower number makes a match faster | 0 |
@@ -194,6 +196,8 @@ A parameter outside its permitted range is refused at start-up with a sentence n
 | `xy_bound` | How far from its first start a match may start again after it went wrong, along x and along y, in metres. With 0.2 the new start is drawn up to 0.2 m to either side. It does not limit how far a match moves the pose | 0.2 |
 | `t_bound` | How far the new start may be turned from the first one, in radians. pi/4 is 45 degrees | pi/4 |
 | `max_recoveries` | How many times one match may start again before it gives up. A lower number makes the slowest matches faster | 10 |
+| `max_uncertainty_xy` | The largest uncertainty in position that an estimated covariance can state, in metres, as the half width of an even spread. A direction in which the match tells nothing takes the variance of that spread. Must be greater than zero | 0.2 |
+| `max_uncertainty_t` | The same in heading, in radians | pi/4 |
 | `rng_seed` | The seed of the random new starts. `0` draws them from hardware entropy, as always. Any other value makes every match start from the same random numbers, so a match with the same input gives the same result | 0 |
 | `scan_qos_reliability` | `reliable` or `best_effort`. Sensor drivers commonly publish `best_effort`, and a mismatched subscription receives nothing at all | `reliable` |
 | `scan_qos_depth` | subscription queue depth | 1 |
@@ -220,6 +224,7 @@ A seeded `rng_seed` fixes the random new starts, but it does not by itself make 
 | `odom_frame_id` | the frame of the wheel odometry, read only with `start_from_wheel_odometry` | `odom` |
 | `max_speed` | the fastest the sensor can move, in m/s. A match that moves it faster since the last matched scan is refused, and the scan gets no pose. `0` sets no limit | 0.0 |
 | `max_turn_rate` | the fastest the sensor can turn, in rad/s, refused in the same way. `0` sets no limit | 0.0 |
+| `odometry_covariance_scale` | the factor that the covariance of each match is multiplied by. Must be greater than zero. The default was fitted on one robot | 440.0 |
 
 The shipped odometry configuration leaves keyframes, the two other starts and the two limits off, so each scan is matched against the one before it. If you switch keyframes on, lower `size_scan` too. [Keyframes](doc/parameters.md#keyframes) gives the measured errors with and without them. [The start of an odometry match](doc/parameters.md#the-start-of-an-odometry-match) and [`max_speed` and `max_turn_rate`](doc/parameters.md#max_speed-and-max_turn_rate) describe the other settings and their limits.
 
@@ -235,6 +240,8 @@ The shipped odometry configuration leaves keyframes, the two other starts and th
 | `robot_frame_id` | the robot's own frame, which is what an incoming estimate places | `base_footprint` |
 | `estimate_frame_id` | the frame the estimate as it arrived is broadcast to | `<node name>/estimate` |
 | `correction_frame_id` | the frame the correction alone is broadcast to | `<node name>/corrected` |
+| `covariance_source` | where the corrected estimate takes its covariance from. `copy` keeps the covariance of the incoming estimate, and `estimate` takes it from the match | `copy` |
+| `map_covariance_scale` | the factor that the estimated covariance is multiplied by. Must be greater than zero. Only `estimate` uses it. The default was fitted on one robot | 3500.0 |
 
 The sensor's frame for a correction is read off the scan message. [`map_scan_method`](doc/parameters.md#map_scan_method) compares the three casters.
 
@@ -296,6 +303,7 @@ The article below, from the 2022 IEEE/RSJ International Conference on Intelligen
 
 * [Background](doc/background.md) explains how FSM matches without correspondences, and how the amelioration mode reads the map.
 * [Building](doc/building.md) describes the Docker image, the build options for comparing builds, how to use this package as a dependency of your own package, and the build that traces where the time goes.
+* [Covariance](doc/covariance.md) explains how the covariance of each pose is estimated, how it compares with the errors of a real robot, and what it does not see. [Covariance, for maintainers](doc/covariance_maintenance.md) holds the formulas and the measurements.
 * [Parameters in detail](doc/parameters.md) gives the reasons behind several settings and the measurements that support them.
 * [Troubleshooting](doc/troubleshooting.md) lists every reason for a refused correction and for a scan without a pose, and describes faults of two ROS libraries.
 * [Performance](doc/performance.md) describes what the map costs and what it bounds.

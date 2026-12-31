@@ -4,6 +4,40 @@ Changelog for package fsm_localisation
 
 Forthcoming
 -----------
+* **Breaking.** Changes the type of ``pose_estimate_topic`` in odometry mode
+  from ``geometry_msgs/msg/PoseStamped`` to
+  ``geometry_msgs/msg/PoseWithCovarianceStamped``. A subscriber to the old
+  type receives nothing until it takes the new one.
+* **Breaking.** Adds the pure virtual function ``resolution()`` to
+  ``FSM::GridReference``, the side of one cell in metres. Code that derives
+  a map of its own from this class has to define it.
+* Publishes a covariance with every pose of odometry mode, on ``lo_topic``
+  for the displacement and the velocity, and on ``pose_estimate_topic`` for
+  the accumulated pose. Before, the covariances on ``lo_topic`` were zeros,
+  which a filter reads as certainty. Each covariance comes from how fast the
+  match gets worse around its answer. The page ``doc/covariance.md`` explains
+  it.
+* Adds ``covariance_source`` to amelioration mode. ``copy``, the default,
+  keeps the covariance of the incoming estimate, as before. ``estimate``
+  publishes the covariance estimated from the match.
+* Adds ``map_covariance_scale``, 3500 by default, and
+  ``odometry_covariance_scale``, 440 by default, which multiply the estimate.
+  They were fitted on the recording of one robot. ``doc/covariance.md`` gives
+  the figures and says how to fit them to another robot. The covariances of
+  single odometry steps must not simply be added up. Over one second, 57 per
+  cent of the poses lay inside their 95 per cent ellipse on that recording.
+* Adds ``max_uncertainty_xy``, 0.2 m by default, and ``max_uncertainty_t``,
+  pi/4 by default, to both modes. A direction in which a match tells nothing
+  takes the variance of an even spread of that half width. A value of zero or
+  less is refused at start-up.
+* Makes ``set_initial_pose`` take the covariance of the message as well as its
+  pose, and ``clear_estimated_trajectory`` set the covariance back to zero.
+* Leaves rays that hit nothing out of the covariance of an odometry match. The
+  poses do not use this and do not change.
+* Adds the flag ``recovery_budget_spent`` to ``FSM::output_params``. The core
+  sets it when it stops because no recovery is left.
+* Adds the header ``match_covariance.hpp`` with the functions that estimate
+  and compose the covariances.
 * Reads a range below the ``range_min`` of its scan as a ray that hit nothing,
   in both modes. Before, the node took it for a wall that touches the sensor.
   **The published poses change** for a sensor that reports such ranges, and
