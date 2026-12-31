@@ -4,6 +4,14 @@ Changelog for package fsm_localisation
 
 Forthcoming
 -----------
+* Reads a range below the ``range_min`` of its scan as a ray that hit nothing,
+  in both modes. Before, the node took it for a wall that touches the sensor.
+  **The published poses change** for a sensor that reports such ranges, and
+  they do not change for any other sensor. On the recording of a real robot
+  whose sensor does not see all the way round, and reports on average 16 of
+  its 1073 rays at 0.001 m, the share of odometry steps with no translation at
+  all fell from 58 to 18 per cent, and no match needed a recovery, where 1776
+  of 22590 did before.
 * Starts the draws of a non-zero ``rng_seed`` again at the first recovery of
   each match and correction. Before, an executor thread seeded its generator
   once, so the same correction run twice could give two different results.

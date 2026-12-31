@@ -22,7 +22,7 @@ Before it matches, the node refuses a correction for these reasons:
 The matcher then refuses for six reasons:
 
 * the scan is too short to match
-* the scan carries no usable range
+* the scan carries no usable range. A range is not usable when it is zero, infinite, not a number, or below the `range_min` of the scan
 * the aperture of the scan is not something a sensor can cover
 * the estimate is not on free space, which covers both a position outside the map and one on a blocked cell
 * every ray cast from the estimate came back at maximum range, so the estimate sees nothing of the map
@@ -42,7 +42,7 @@ In the odometry mode, these scans give no pose, no message on `lo_topic` and no 
 * a scan that arrives while the node is stopped
 * a scan stamped before zero
 * a scan with fewer rays than `size_scan`
-* a scan with no valid range
+* a scan with no valid range. A range is not valid when it is zero, infinite, not a number, or below the `range_min` of the scan
 * a scan whose match moves or turns the sensor faster than `max_speed` or `max_turn_rate`
 * a scan whose match started outside the keyframe, as [The start of an odometry match](parameters.md#the-start-of-an-odometry-match) explains
 

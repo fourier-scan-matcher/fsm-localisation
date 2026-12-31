@@ -21,6 +21,7 @@
 #include "fsm_localisation/fsm_localisation_interface.hpp"
 #include "fsm_localisation/match_covariance.hpp"
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cassert>
@@ -29,6 +30,7 @@
 #include <exception>
 #include <expected>
 #include <format>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -153,6 +155,26 @@ rclcpp::QoS scanQos(const std::string& reliability, int depth)
 }
 
 /**
+ * @brief The ranges a scan carries, each reading below the scan's own
+ * `range_min` made missing.
+ * @details By the convention of `sensor_msgs::msg::LaserScan`, such a reading
+ * is not a distance to anything. The matcher takes every finite reading above
+ * nought as a return, so it would read a wall that touches the sensor. The
+ * reading is made not a number, which the matcher already reads as a ray that
+ * hit nothing. A reading equal to `range_min` is a return.
+ */
+std::vector<double> rangesOf(const sensor_msgs::msg::LaserScan& scan)
+{
+  std::vector<double> ranges(scan.ranges.begin(), scan.ranges.end());
+
+  std::ranges::replace_if(ranges,
+    [&scan](const double range) { return range < scan.range_min; },
+    std::numeric_limits<double>::quiet_NaN());
+
+  return ranges;
+}
+
+/**
  * @brief A scan's ranges in the order an upright sensor reports them, and
  * where on the robot that upright sensor stands.
  */
@@ -188,12 +210,10 @@ struct UprightScan
 UprightScan uprightScanOf(const sensor_msgs::msg::LaserScan& scan,
   const Pose& sensor_on_robot, const bool upside_down)
 {
+  const std::vector<double> ranges = rangesOf(scan);
+
   if (!upside_down)
-  {
-    return UprightScan{
-      sensor_on_robot,
-      std::vector<double>(scan.ranges.begin(), scan.ranges.end())};
-  }
+    return UprightScan{sensor_on_robot, ranges};
 
   const double rays = static_cast<double>(scan.ranges.size());
   const double skew =
@@ -204,7 +224,7 @@ UprightScan uprightScanOf(const sensor_msgs::msg::LaserScan& scan,
       sensor_on_robot.x,
       sensor_on_robot.y,
       FSM::Utils::wrapAngle(sensor_on_robot.t - skew)},
-    std::vector<double>(scan.ranges.rbegin(), scan.ranges.rend())};
+    std::vector<double>(ranges.rbegin(), ranges.rend())};
 }
 
 std::optional<double> yawOf(const geometry_msgs::msg::Quaternion& orientation)
@@ -1071,7 +1091,7 @@ void Interface::scanCallback(sensor_msgs::msg::LaserScan::ConstSharedPtr scan)
 
   const rclcpp::Time stamp(scan->header.stamp);
 
-  const std::vector<double> ranges(scan->ranges.begin(), scan->ranges.end());
+  const std::vector<double> ranges = rangesOf(*scan);
 
   std::optional<tf2::Transform> sensor_in_odom;
   std::optional<Pose> wheel_motion;

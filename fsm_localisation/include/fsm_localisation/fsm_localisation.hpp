@@ -245,6 +245,8 @@ enum class CorrectionError
  * in one of three ways: zero, infinity, or not-a-number. Which of the three it
  * picks is a matter of driver convention. All three mean the same thing here,
  * and are filled in from the rays around them before matching.
+ * A reading below the scan's own `range_min` is no distance either. The limit
+ * is not known here, so a host makes such a reading not-a-number.
  */
 bool isValidRange(double range);
 

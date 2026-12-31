@@ -55,7 +55,11 @@ from fsm_amelioration_test_support import (
     yaw_of,
 )
 from fsm_covariance_test_support import parameter_values
-from fsm_localisation_test_support import room_scan, SERVICE_TIMEOUT
+from fsm_localisation_test_support import (
+    room_scan,
+    SERVICE_TIMEOUT,
+    with_sector_reading,
+)
 import launch
 import launch_ros.actions
 import launch_testing.actions
@@ -71,6 +75,9 @@ THIRD = (1700000000, 400000000)
 FOURTH = (1700000000, 600000000)
 FIFTH = (1700000000, 800000000)
 BEFORE_ZERO = (-1, 0)
+
+RANGE_MIN = 0.023
+BELOW_RANGE_MIN = 0.001
 
 
 @pytest.mark.launch_test
@@ -327,6 +334,35 @@ class TestAmeliorationBehaviour(unittest.TestCase):
         response = self.harness.call('correct_once')
         self.assertFalse(response.success)
         self.assertIn('usable', response.message)
+
+    def test_readings_below_range_min_are_read_as_missing(self):
+        """
+        Publish the pose that the same scan gives with those readings missing.
+
+        A sixth of the rays reads 0.001 m, below the range_min of 0.023 m that
+        the scan carries. The pose expected is the one that the node publishes
+        when the same rays are not a number.
+        """
+        self.harness.call('start')
+
+        poses = []
+        for reading, scan_stamp, stamp in ((math.nan, FIRST, SECOND),
+                                           (BELOW_RANGE_MIN, THIRD, FOURTH)):
+            self.harness.clear()
+            self.harness.publish_scan(
+                scan_stamp, range_min=RANGE_MIN,
+                ranges=with_sector_reading(room_scan(*true_sensor_pose()),
+                                           reading))
+            self.harness.spin(0.5)
+            self.harness.publish_estimate(stamp, displaced((0.10, 0.0, 0.0)))
+            self.harness.spin(2.0)
+            self.assertEqual(len(self.harness.corrected), 1)
+            poses.append(self.harness.corrected[0].pose.pose)
+
+        missing, below = poses
+        self.assertAlmostEqual(below.position.x, missing.position.x)
+        self.assertAlmostEqual(below.position.y, missing.position.y)
+        self.assertAlmostEqual(below.orientation.z, missing.orientation.z)
 
     def test_the_node_serves_the_next_estimate_after_every_refusal(self):
         """

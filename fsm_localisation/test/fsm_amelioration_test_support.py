@@ -298,7 +298,8 @@ class AmeliorationHarness(Node):
         self.map_publisher.publish(build_map(stamp, blocked_interior))
 
     def publish_scan(self, stamp, sensor_pose=None, size=SCAN_SIZE, ranges=None,
-                     frame_id=SENSOR_FRAME, first_angle=-math.pi):
+                     frame_id=SENSOR_FRAME, first_angle=-math.pi,
+                     range_min=0.0):
         """
         Send one scan to the node, seen from where the laser really is.
 
@@ -317,7 +318,7 @@ class AmeliorationHarness(Node):
         scan.angle_increment = increment
         scan.time_increment = 0.0
         scan.scan_time = 0.1
-        scan.range_min = 0.0
+        scan.range_min = range_min
         scan.range_max = 100.0
         scan.ranges = ranges if ranges is not None else room_scan(
             *sensor_pose, width=ROOM_WIDTH, height=ROOM_HEIGHT, size=size,

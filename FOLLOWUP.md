@@ -177,7 +177,8 @@ non-conforming implementation is reachable.
 
 Infinity, not-a-number, zero and any negative range are all taken to mean the
 sensor could not measure that ray, and are filled in from the rays either side.
-A scan with nothing valid in it is refused.
+The node reads a range below the scan's `range_min` in the same way. A scan with
+nothing valid in it is refused.
 
 What is still open is whether a ray that reports `range_max` exactly, which some
 drivers use to mean "nothing within range" rather than "a surface at exactly this

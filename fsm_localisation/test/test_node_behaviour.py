@@ -59,6 +59,7 @@ from fsm_localisation_test_support import (
     SECOND_STAMP,
     SERVICE_TIMEOUT,
     THIRD_STAMP,
+    with_sector_reading,
 )
 import launch
 import launch_ros.actions
@@ -71,6 +72,9 @@ import rclpy
 from rclpy.qos import ReliabilityPolicy
 
 DEFAULT_COVARIANCE_SCALE = 1.0
+
+RANGE_MIN = 0.023
+BELOW_RANGE_MIN = 0.001
 
 
 @pytest.mark.launch_test
@@ -354,6 +358,32 @@ class TestNodeBehaviour(unittest.TestCase):
         self.assertGreater(displacement, 0.0)
         self.assertAlmostEqual(odometry.twist.twist.linear.x,
                                displacement / 0.2)
+
+    def test_readings_below_range_min_are_read_as_missing(self):
+        """
+        Publish the step that the same scans give with those readings missing.
+
+        A sixth of the rays of every scan reads 0.001 m, below the range_min
+        of 0.023 m that the scan carries. The step expected is the one that
+        the node publishes when the same rays are not a number.
+        """
+        self.harness.call('start')
+
+        steps = {}
+        for reading, stamps in ((math.nan, (FIRST_STAMP, SECOND_STAMP)),
+                                (BELOW_RANGE_MIN,
+                                 (THIRD_STAMP, FOURTH_STAMP))):
+            for stamp, x in zip(stamps, (3.0, 3.05)):
+                scan = build_scan(stamp, (x, 2.5, 0.0))
+                scan.range_min = RANGE_MIN
+                scan.ranges = with_sector_reading(scan.ranges, reading)
+                steps[reading] = self.harness.step_after(scan, timeout=2.0)
+
+        missing = steps[math.nan].pose.pose
+        below = steps[BELOW_RANGE_MIN].pose.pose
+        self.assertAlmostEqual(below.position.x, missing.position.x)
+        self.assertAlmostEqual(below.position.y, missing.position.y)
+        self.assertAlmostEqual(below.orientation.z, missing.orientation.z)
 
     def test_two_scans_sharing_a_stamp_report_no_velocity(self):
         """
