@@ -13,7 +13,7 @@ Every pose that this package publishes carries a covariance, which says how unce
 
 The covariance covers x, y and yaw, and the terms between them. The terms for z, roll and pitch are zero.
 
-The amelioration mode has a choice. With `covariance_source` at `copy`, as shipped, the corrected pose keeps the covariance of the estimate that came in. With `estimate` it carries the covariance described on this page. The odometry mode always estimates.
+The amelioration mode has a choice. With `covariance_source` at `estimate`, the default, the corrected pose carries the covariance described on this page. With `copy` it keeps the covariance of the estimate that came in. The odometry mode always estimates.
 
 ## How it is made
 

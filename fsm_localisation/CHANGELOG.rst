@@ -4,6 +4,11 @@ Changelog for package fsm_localisation
 
 Forthcoming
 -----------
+* **The published covariance changes by default.** In amelioration mode the
+  corrected pose now carries a covariance estimated from the match. 1.1.0
+  copied the covariance of the incoming estimate. This also holds with a
+  parameter file from 1.1.0. Set the new parameter ``covariance_source`` to
+  ``copy`` to keep the old behaviour. This setting does not change the poses.
 * **Breaking.** Changes the type of ``pose_estimate_topic`` in odometry mode
   from ``geometry_msgs/msg/PoseStamped`` to
   ``geometry_msgs/msg/PoseWithCovarianceStamped``. A subscriber to the old
@@ -17,9 +22,9 @@ Forthcoming
   which a filter reads as certainty. Each covariance comes from how fast the
   match gets worse around its answer. The page ``doc/covariance.md`` explains
   it.
-* Adds ``covariance_source`` to amelioration mode. ``copy``, the default,
-  keeps the covariance of the incoming estimate, as before. ``estimate``
-  publishes the covariance estimated from the match.
+* Adds ``covariance_source`` to amelioration mode. ``estimate``, the default,
+  publishes the covariance estimated from the match. ``copy`` keeps the
+  covariance of the incoming estimate, as before.
 * Adds ``map_covariance_scale``, 3500 by default, and
   ``odometry_covariance_scale``, 440 by default, which multiply the estimate.
   They were fitted on the recording of one robot. ``doc/covariance.md`` gives

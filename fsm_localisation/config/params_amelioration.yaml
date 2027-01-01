@@ -204,11 +204,12 @@
     # --------------------------------------------------------------------------
     # Covariance
     # --------------------------------------------------------------------------
-    # Where the corrected estimate takes its covariance from: "copy" or
-    # "estimate". With "copy" it carries the covariance of the estimate that it
-    # corrected, unchanged. With "estimate" it carries the covariance that the
-    # node estimates from the match against the map, over x, y and yaw only.
-    covariance_source: "copy"
+    # Where the corrected estimate takes its covariance from: "estimate" or
+    # "copy". With "estimate" it carries the covariance that the node
+    # estimates from the match against the map, over x, y and yaw only. With
+    # "copy" it carries the covariance of the estimate that it corrected,
+    # unchanged, as the node did before it could estimate one.
+    covariance_source: "estimate"
 
     # The factor that the estimated covariance is multiplied by. It must be
     # greater than 0. Only "estimate" above uses it. 3500 was fitted on the

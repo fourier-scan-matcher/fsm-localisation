@@ -47,24 +47,20 @@ from fsm_amelioration_test_support import (
     displaced,
     GLOBAL_FRAME,
     heading_tolerance,
-    NODE_NAME,
     RESOLUTION,
     TRUE_ROBOT_POSE,
     true_sensor_pose,
     wrap,
     yaw_of,
 )
-from fsm_covariance_test_support import parameter_values
 from fsm_localisation_test_support import (
     room_scan,
-    SERVICE_TIMEOUT,
     with_sector_reading,
 )
 import launch
 import launch_ros.actions
 import launch_testing.actions
 import pytest
-from rcl_interfaces.msg import ParameterType
 import rclpy
 
 POSITION_TOLERANCE = 2.0 * RESOLUTION
@@ -87,7 +83,7 @@ def generate_test_description():
         executable='fsm_localisation_interface_node',
         name='fsm_localisation',
         output='screen',
-        parameters=[{'mode': 'amelioration'}],
+        parameters=[{'mode': 'amelioration', 'covariance_source': 'copy'}],
     )
     return (
         launch.LaunchDescription([node, launch_testing.actions.ReadyToTest()]),
@@ -195,20 +191,6 @@ class TestAmeliorationBehaviour(unittest.TestCase):
         self.assertAlmostEqual(corrected[0].pose.covariance[0], 0.25)
         self.assertAlmostEqual(corrected[0].pose.covariance[7], 0.36)
         self.assertAlmostEqual(corrected[0].pose.covariance[35], 0.09)
-
-    def test_the_covariance_source_defaults_to_the_copy(self):
-        """
-        Declare covariance_source with the copy of the estimate as default.
-
-        The default keeps the covariance that the corrected pose carried
-        before the node could estimate one.
-        """
-        values = parameter_values(self.harness, NODE_NAME,
-                                  ('covariance_source',), SERVICE_TIMEOUT)
-
-        self.assertEqual(len(values), 1)
-        self.assertEqual(values[0].type, ParameterType.PARAMETER_STRING)
-        self.assertEqual(values[0].string_value, 'copy')
 
     def test_both_transforms_are_broadcast_to_the_frames_named(self):
         self.correct((0.10, -0.08, 0.05))

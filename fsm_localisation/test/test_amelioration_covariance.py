@@ -21,9 +21,10 @@
 """
 Where the correcting mode takes the covariance of the corrected pose from.
 
-covariance_source chooses between a copy of the incoming estimate's
-covariance, the default that test_amelioration_behaviour covers, and the
-node's own estimate. This file launches one node that takes the estimate.
+covariance_source chooses between the node's own estimate, the default, and
+a copy of the incoming estimate's covariance, which
+test_amelioration_behaviour covers. This file launches one node that leaves
+covariance_source at its default.
 Two more nodes take the estimate with the same seed, one with its sensor at
 the robot's origin and one with its sensor mounted off it, so that the
 covariance on the base can be checked against the covariance of the sensor.
@@ -49,6 +50,7 @@ from fsm_amelioration_test_support import (
 from fsm_covariance_test_support import (
     blocks_agree,
     outside_planar_block,
+    parameter_values,
     planar_block,
     ROUNDING_TOLERANCE,
     sandwiched,
@@ -64,6 +66,7 @@ import launch_testing
 import launch_testing.actions
 import launch_testing.asserts
 import pytest
+from rcl_interfaces.msg import ParameterType
 import rclpy
 from std_srvs.srv import Trigger
 
@@ -141,8 +144,7 @@ def generate_test_description():
         executable='fsm_localisation_interface_node',
         name=NODE_NAME,
         output='screen',
-        parameters=[{'mode': 'amelioration',
-                     'covariance_source': 'estimate'}],
+        parameters=[{'mode': 'amelioration'}],
     )
     centred = seeded_estimate_node(CENTRED_NODE, SENSOR_FRAME,
                                    CENTRED_ESTIMATE_TOPIC)
@@ -175,6 +177,15 @@ class TestCovarianceSource(unittest.TestCase):
     def tearDown(self):
         self.harness.call('stop')
         self.harness.destroy_node()
+
+    def test_the_covariance_source_defaults_to_the_estimate(self):
+        """Declare covariance_source with the node's own estimate as default."""
+        values = parameter_values(self.harness, NODE_NAME,
+                                  ('covariance_source',), SERVICE_TIMEOUT)
+
+        self.assertEqual(len(values), 1)
+        self.assertEqual(values[0].type, ParameterType.PARAMETER_STRING)
+        self.assertEqual(values[0].string_value, 'estimate')
 
     def test_the_estimate_source_publishes_the_nodes_own_covariance(self):
         """

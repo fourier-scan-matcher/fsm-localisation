@@ -160,7 +160,7 @@ An estimate arrives, and the node reports where the sensor actually was. A scan 
 | in | `scan_topic` | `sensor_msgs/msg/LaserScan` | 2D scans of a whole turn or less, centred on the sensor's heading |
 | in | `map_topic` | `nav_msgs/msg/OccupancyGrid` | the map to match against. Subscribed transient local at depth one, so a map latched before the node started arrives on subscription. A second map replaces the first, and a correction already running finishes against the map it started with |
 | in | `pose_estimate_input_topic` | `geometry_msgs/msg/PoseWithCovarianceStamped` | the estimates to correct. Each one arriving triggers a correction |
-| out | `pose_estimate_topic` | `geometry_msgs/msg/PoseWithCovarianceStamped` | the corrected estimate. With `covariance_source` at `copy`, as shipped, it carries the covariance of the estimate it corrected, unchanged. With `estimate` it carries a covariance that the node estimates from the match |
+| out | `pose_estimate_topic` | `geometry_msgs/msg/PoseWithCovarianceStamped` | the corrected estimate. With `covariance_source` at `estimate`, the default, it carries a covariance that the node estimates from the match. With `copy` it carries the covariance of the estimate it corrected, unchanged |
 | out | `map_scan_topic` | `sensor_msgs/msg/LaserScan` | optional. The scan the corrected pose would see, cast from the map along the scan's own rays. Empty publishes nothing |
 | out | transform | `global_frame_id` <- `estimate_frame_id` <- `correction_frame_id` | the estimate as it arrived, then the correction alone. Composing the two gives the corrected robot pose |
 
@@ -240,7 +240,7 @@ The shipped odometry configuration leaves keyframes, the two other starts and th
 | `robot_frame_id` | the robot's own frame, which is what an incoming estimate places | `base_footprint` |
 | `estimate_frame_id` | the frame the estimate as it arrived is broadcast to | `<node name>/estimate` |
 | `correction_frame_id` | the frame the correction alone is broadcast to | `<node name>/corrected` |
-| `covariance_source` | where the corrected estimate takes its covariance from. `copy` keeps the covariance of the incoming estimate, and `estimate` takes it from the match | `copy` |
+| `covariance_source` | where the corrected estimate takes its covariance from. `estimate` takes it from the match, and `copy` keeps the covariance of the incoming estimate | `estimate` |
 | `map_covariance_scale` | the factor that the estimated covariance is multiplied by. Must be greater than zero. Only `estimate` uses it. The default was fitted on one robot | 3500.0 |
 
 The sensor's frame for a correction is read off the scan message. [`map_scan_method`](doc/parameters.md#map_scan_method) compares the three casters.

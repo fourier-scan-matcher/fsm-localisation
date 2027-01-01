@@ -289,7 +289,7 @@ private:
   Parameters parameters_;
 
   CastingMethod casting_method_{CastingMethod::ray_marching};
-  CovarianceSource covariance_source_{CovarianceSource::copy};
+  CovarianceSource covariance_source_{CovarianceSource::estimate};
   int occupancy_threshold_{65};
 
   std::string correction_frame_id_;

@@ -684,7 +684,7 @@ void Interface::declareParameters()
   declare_parameter("pose_estimate_input_topic", "/amcl_pose");
   declare_parameter("map_scan_topic", name + "/map_scan");
   declare_parameter("map_scan_method", "ray_marching");
-  declare_parameter("covariance_source", "copy");
+  declare_parameter("covariance_source", "estimate");
   declare_parameter("map_covariance_scale", 3500.0);
   declare_parameter("occupancy_threshold", 65);
   declare_parameter("robot_frame_id", "base_footprint");
