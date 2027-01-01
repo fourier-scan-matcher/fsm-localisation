@@ -2,8 +2,8 @@
 Changelog for package fsm_localisation
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Forthcoming
------------
+2.0.0 (2027-01-01)
+------------------
 * **The published covariance changes by default.** In amelioration mode the
   corrected pose now carries a covariance estimated from the match. 1.1.0
   copied the covariance of the incoming estimate. This also holds with a

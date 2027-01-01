@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <package format="3">
   <name>fsm_localisation</name>
-  <version>1.1.0</version>
+  <version>2.0.0</version>
   <description>Correspondenceless scan matching of panoramic 2D lidar scans in the frequency domain, in two modes: lidar odometry from consecutive scans, and correction of a pose estimate against an occupancy grid.</description>
   <maintainer email="alexandros.filotheou@gmail.com">Alexandros Filotheou</maintainer>
   <author email="alexandros.filotheou@gmail.com">Alexandros Filotheou</author>

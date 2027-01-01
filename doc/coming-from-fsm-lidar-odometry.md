@@ -17,7 +17,7 @@ In that work the core gained one thing and nothing else: a reference handle, so 
 * Version 1.0.0 corrected how the spectrum of an odd number of rays is read. A scan with an odd number of rays therefore gives another answer than in `fsm_lidar_odometry`.
 * Version 1.1.0 added keyframes, two other starts of a match and two speed limits. The shipped odometry configuration leaves them off. [Parameters in detail](parameters.md#keyframes) describes them.
 * Version 1.1.0 also corrected the velocity on `lo_topic` after a scan without a pose. [Upgrading from version 1.0.0](upgrading-from-1.0.0.md) lists this and the other corrections.
-* The version after 1.1.0 publishes a covariance with every pose, where `fsm_lidar_odometry` publishes zeros. `pose_estimate_topic` therefore changed its type to `geometry_msgs/msg/PoseWithCovarianceStamped`. [Covariance](covariance.md) describes it.
+* Version 2.0.0 publishes a covariance with every pose, where `fsm_lidar_odometry` publishes zeros. `pose_estimate_topic` therefore changed its type to `geometry_msgs/msg/PoseWithCovarianceStamped`. [Covariance](covariance.md) describes it.
 
 ## What a caller has to change
 
